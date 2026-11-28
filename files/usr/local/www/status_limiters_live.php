@@ -41,6 +41,7 @@ function scg_live_cfg() {
 	$c['latprobe'] = !empty($set['latprobe']);
 	$classes = scg_classes($set);
 	$descr = get_configured_interface_with_descr();
+	$gwmode = ($set['mode'] ?? 'single') === 'gateway';
 	foreach ((array)($set['vlans'] ?? array()) as $v) {
 		if (empty($v['enable']) || empty($v['tag'])) {
 			continue;
@@ -49,10 +50,11 @@ function scg_live_cfg() {
 		$c['factors'][$v['tag']] = $f;
 		$c['shaped'][$v['if']] = $v['tag'];
 		$c['ifdescr'][$v['tag']] = $descr[$v['if']] ?? $v['if'];
-		if (!empty($v['down'])) {
+		/* Im Modus "gateway" gelten die Limiter je Gateway, nicht je Interface */
+		if (!$gwmode && !empty($v['down'])) {
 			$c['down'][$v['down']] = true;
 		}
-		if (!empty($v['up'])) {
+		if (!$gwmode && !empty($v['up'])) {
 			$c['up'][$v['up']] = true;
 		}
 		foreach ($classes as $cls => $d) {
@@ -60,15 +62,69 @@ function scg_live_cfg() {
 			$c['ew'][$v['tag']][$cls] = max(1, min(100, $w));
 		}
 	}
-	foreach (array('down', 'up') as $d) {
-		if (!empty($set['autorate'][$d]['pipe'])) {
-			$c[$d][$set['autorate'][$d]['pipe']] = true;
+	if ($gwmode) {
+		/* Queues pro Gateway: alle Limiter-Paare, je Limiter die Gateways und ob das Paar aktiv ist */
+		$c['mode'] = 'gateway';
+		$c['pipes'] = array();
+		list($c['gwactive'], $c['gwpair']) = scg_live_gw_active($set, scg_ar_status());
+		foreach (scg_gw_pairs($set) as $n => $p) {
+			foreach (array('down', 'up') as $d) {
+				$c[$d][$p[$d]] = true;
+				$c['pipes'][$p[$d]] = array('pair' => $n, 'dir' => $d, 'gws' => $p['gws'], 'active' => $c['gwpair'] === $n);
+			}
+		}
+		$c['pipes'] = (object)$c['pipes'];
+	} else {
+		foreach (array('down', 'up') as $d) {
+			if (!empty($set['autorate'][$d]['pipe'])) {
+				$c[$d][$set['autorate'][$d]['pipe']] = true;
+			}
 		}
 	}
 	foreach (array('factors', 'shaped', 'down', 'up', 'ew', 'ifdescr') as $k) {
 		$c[$k] = (object)$c[$k];
 	}
 	return $c;
+}
+
+/*
+ * Aktives Gateway und Paar im Modus "gateway": array(Gateway | null, Paar | null).
+ * 1. Autorate-Status (gwactive/gwpair), 2. Gateway am Interface der
+ * Standardroute, 3. Standard-Gateway der Konfiguration (Gruppe: aktives
+ * Mitglied), 4. Gateway mit Standard-Kennzeichen.
+ */
+function scg_live_gw_active($set, $ar = null) {
+	if (is_array($ar) && !empty($ar['gwactive'])) {
+		$gw = (string)$ar['gwactive'];
+		$n = isset($ar['gwpair']) && $ar['gwpair'] !== null ? intval($ar['gwpair']) : scg_gw_pair_of($set, $gw);
+		return array($gw, $n);
+	}
+	$gws = scg_gateways();
+	$cand = array();
+	$rif = scg_ar_default_iface();
+	if ($rif !== null) {
+		foreach ($gws as $name => $g) {
+			if ($g['real'] === $rif && ($g['ipproto'] ?? 'inet') !== 'inet6') {
+				$cand[] = $name;
+			}
+		}
+	}
+	$def = (string)scg_cfg_get('gateways/defaultgw4', '');
+	if ($def !== '' && $def !== '-') {
+		$groups = scg_gateway_groups();
+		$cand[] = isset($groups[$def]) ? scg_gw_group_active($def) : $def;
+	}
+	foreach ($gws as $name => $g) {
+		if (!empty($g['default']) && ($g['ipproto'] ?? 'inet') !== 'inet6') {
+			$cand[] = $name;
+		}
+	}
+	foreach ($cand as $gw) {
+		if ($gw !== null && ($n = scg_gw_pair_of($set, $gw)) !== null) {
+			return array($gw, $n);
+		}
+	}
+	return array($cand ? $cand[0] : null, null);
 }
 
 if (isset($_GET['getstats'])) {
@@ -481,6 +537,21 @@ events.push(function() {
 		return b;
 	}
 
+	/* Queue name D_<tag>_<class> (one limiter per interface) or D<pair>_<tag>_<class> (queues per gateway) */
+	var QNAME_RE = /^([DU])(\d*)_([A-Za-z0-9]+)_([A-Za-z0-9]+)$/;
+	function parseQname(name) {
+		var m = QNAME_RE.exec(name);
+		return m ? { dir: m[1], pair: m[2] === '' ? null : parseInt(m[2], 10), tag: m[3], cls: m[4] } : null;
+	}
+	/* Queues per gateway: gateways of the limiter's pair and whether it carries the default route */
+	function gwBadge(name) {
+		var g = CFG.mode === 'gateway' && CFG.pipes ? CFG.pipes[name] : null;
+		if (!g) return '';
+		return ' <small>' + esc(g.gws.join(', ')) + '</small> ' + (g.active ?
+			'<span class="label label-success" title="' + esc(t('This pair carries the current default route (active gateway or active member of the gateway group)')) + '">' + t('active') + '</span>' :
+			'<span class="label label-default" title="' + esc(t('Standby: keeps its configured bandwidth until its gateway becomes active')) + '">' + t('standby') + '</span>');
+	}
+
 	function renderPipes(data) {
 		var hide = $('#scg_hideidle').prop('checked');
 		var h = '';
@@ -492,7 +563,7 @@ events.push(function() {
 		data.pipes.forEach(function(p) {
 			var fair = fairShares(p);
 			h += '<div class="panel panel-default" data-scg-sec="pipe_' + esc(p.name) + '"><div class="panel-heading"><h2 class="panel-title">' +
-				esc(p.name) + arBadge(data, p.name) + ' <small>' + (p.bw ? fmtRate(p.bw) : t('unlimited')) + (p.type ? ' &middot; ' + esc(p.type) : '') +
+				esc(p.name) + gwBadge(p.name) + arBadge(data, p.name) + ' <small>' + (p.bw ? fmtRate(p.bw) : t('unlimited')) + (p.type ? ' &middot; ' + esc(p.type) : '') +
 				(p.loaded ? '' : ' &middot; <span class="scg-hot">' + t('not loaded') + '</span>') + '</small>' +
 				'<span class="pull-right">' + fmtRate(p.rate) + ' &nbsp; ' + (p.dps ? '<span class="scg-hot">' + fmtNum(p.dps, 1) + ' Drops/s</span> &nbsp; ' : '') +
 				t('Drops total') + ' ' + fmtNum(p.drops) + '</span></h2></div>';
@@ -524,19 +595,23 @@ events.push(function() {
 		$('#scg_pipes').html(h);
 	}
 
-	/* Matrix tag x class for queues named D_<tag>_<class> / U_<tag>_<class> */
+	/*
+	 * Matrix tag x class for queues named D_<tag>_<class> / U_<tag>_<class>;
+	 * with queues per gateway (D<pair>_<tag>_<class>) the rates of all pairs are summed.
+	 */
 	function renderMatrix(data) {
 		var rows = {}, cols = {}, n = 0;
 		data.pipes.forEach(function(p) {
 			p.queues.forEach(function(q) {
-				var m = /^([DU])_([A-Za-z0-9]+)_([A-Za-z0-9]+)$/.exec(q.name);
+				var m = parseQname(q.name);
 				if (!m) return;
 				n++;
-				rows[m[2]] = rows[m[2]] || {};
-				rows[m[2]][m[3]] = rows[m[2]][m[3]] || {};
-				rows[m[2]][m[3]][m[1]] = q.rate;
-				rows[m[2]][m[3]]['w' + m[1]] = q.weight;
-				cols[m[3]] = true;
+				rows[m.tag] = rows[m.tag] || {};
+				var cell = rows[m.tag][m.cls] = rows[m.tag][m.cls] || { wD: [], wU: [] };
+				if (q.rate !== null && q.rate !== undefined) cell[m.dir] = (cell[m.dir] || 0) + q.rate;
+				else if (cell[m.dir] === undefined) cell[m.dir] = null;
+				cell['w' + m.dir].push(q.weight);
+				cols[m.cls] = true;
 			});
 		});
 		if (n == 0) { $('#scg_matrix').html(''); return; }
@@ -567,7 +642,7 @@ events.push(function() {
 			} else if (EW[tag]) {
 				var stale = Object.keys(rows[tag]).some(function(c) {
 					var e = EW[tag][c], cell = rows[tag][c];
-					return e !== undefined && ((cell.wD !== undefined && cell.wD != e) || (cell.wU !== undefined && cell.wU != e));
+					return e !== undefined && cell.wD.concat(cell.wU).some(function(w) { return w != e; });
 				});
 				if (stale) pc += ' <span class="label label-warning" title="' + esc(t('The saved priority or class weights differ from the running queues. Click "Generate / Update" in the Class Generator to apply them.')) + '">' + t('not applied') + '</span>';
 			}
@@ -962,8 +1037,8 @@ events.push(function() {
 		var wq = {};
 		data.pipes.forEach(function(p) {
 			p.queues.forEach(function(q) {
-				var m = /^([DU])_([A-Za-z0-9]+)_([A-Za-z0-9]+)$/.exec(q.name);
-				if (m && (m[1] === 'D' || wq[m[2] + '|' + m[3]] === undefined)) wq[m[2] + '|' + m[3]] = q.weight;
+				var m = parseQname(q.name);
+				if (m && (m.dir === 'D' || wq[m.tag + '|' + m.cls] === undefined)) wq[m.tag + '|' + m.cls] = q.weight;
 			});
 		});
 		var N = 120, now = 0;
@@ -978,7 +1053,7 @@ events.push(function() {
 			c.hist.forEach(function(r) { if (r[0] > now) now = r[0]; });
 			var cc = c['class'] || cls;
 			var w = wq[c.tag + '|' + cc] !== undefined ? wq[c.tag + '|' + cc] : (EW[c.tag] ? EW[c.tag][cc] : undefined);
-			return { ref: false, tag: c.tag, name: CFG.ifdescr[c.tag] || c.tag, sub: c.tag + ' &middot; DSCP ' + c.tos, weight: w === undefined ? null : w,
+			return { ref: false, tag: c.tag, name: CFG.ifdescr[c.tag] || c.tag, sub: esc(c.tag) + ' &middot; DSCP ' + c.tos + (c.gw ? ' &middot; ' + esc(c.gw) : ''), weight: w === undefined ? null : w,
 				avg: st.avg, p95: st.p95, loss: st.loss, n: st.n, refAvg: c.ref ? c.ref.avg : ws.avg, hist: c.hist.map(function(r) { return [r[0], r[1]]; }) };
 		});
 		list.sort(function(x, y) { return ((y.weight || 0) - (x.weight || 0)) || x.name.localeCompare(y.name); });
@@ -1054,6 +1129,13 @@ events.push(function() {
 
 		var fo = a.failover ? ' <span class="label label-warning">' + t('Failover: default route via %s', esc(a.failover.descr)) + '</span> <small>' +
 			(a.failover.profile === 'backup' ? t('backup values active') : t('control paused')) + '</small>' : '';
+		/* Queues per gateway: the active gateway is controlled, data cap = echo only, pings sleep while idle */
+		if (a.gwactive) {
+			fo += ' <span class="label label-primary" title="' + esc(t('Autorate controls the limiters of this gateway; the other pairs keep their configured bandwidth')) + '">' +
+				t('Gateway %s', esc(a.gwactive)) + '</span>';
+		}
+		if (a.gwcap) fo += ' <span class="label label-warning" title="' + esc(t('Limited data volume: echo targets only, once per second, no reflectors and no latency probes')) + '">' + t('data cap') + '</span>';
+		if (a.sleeping) fo += ' <span class="label label-default" title="' + esc(t('The line is idle; pings resume as soon as there is traffic')) + '">' + t('pings sleeping') + '</span>';
 		var h = '<div class="panel panel-default" data-scg-sec="autorate"><div class="panel-heading"><h2 class="panel-title">Autorate' + fo + ' ' +
 			' <small>' + (a.source ? t('measured at') + ' ' + esc(sourceText(a.source)) : '') +
 			(a.resets ? ' &middot; ' + t('%s&times; reapplied after filter reload', a.resets) : '') +
