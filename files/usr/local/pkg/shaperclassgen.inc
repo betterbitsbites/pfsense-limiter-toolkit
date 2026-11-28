@@ -2849,3 +2849,107 @@ function scg_gw_follow_refresh($status = null) {
 	}
 	return array_keys($changed);
 }
+
+/* ------------------------------------------------------------------ */
+/* Queues pro Gateway (0.7.0), Part B: Klassen-Generator-Seite         */
+/* ------------------------------------------------------------------ */
+
+/* Gateway-Einstellungen aus dem Formular: $post = $_POST, Ergebnis = neues $s['gw'] */
+function scg_gw_parse_post($s, $post) {
+	$gw = is_array($s['gw'] ?? null) ? $s['gw'] : array();
+	foreach (scg_gateways() as $name => $g) {
+		$d = trim((string)($post['gw_down'][$name] ?? ''));
+		$u = trim((string)($post['gw_up'][$name] ?? ''));
+		$c = array('down' => $d, 'up' => $u, 'cap' => $g['kind'] == 'wan' && !empty($post['gw_cap'][$name]), 'follow' => '');
+		if (strpos($d, 'follow:') === 0) {
+			/* VPN: folgt dem aktiven Mitglied einer Gateway-Gruppe, keine eigenen Limiter */
+			$c = array('down' => '', 'up' => '', 'cap' => false, 'follow' => substr($d, 7));
+		}
+		$gw[$name] = $c;
+	}
+	return $gw;
+}
+
+/* Limiter, die ein "follow"-Gateway der Gruppe gerade nutzt: array(down, up) oder null */
+function scg_gw_follow_now($s, $group, $status = null) {
+	$active = scg_gw_group_active($group, $status);
+	if ($active === null) {
+		return null;
+	}
+	$n = scg_gw_pair_of($s, $active);
+	$pairs = scg_gw_pairs($s);
+	return ($n !== null && isset($pairs[$n])) ? array($pairs[$n]['down'], $pairs[$n]['up']) : null;
+}
+
+/*
+ * Pruefung im Modus "gateway": Limiter je Gateway, follow, Tags.
+ * Haengt Fehler an $errors an; Rueckgabe = Zahl der Gateways mit eigenen Limitern.
+ */
+function scg_validate_gw($s, &$errors) {
+	$pipes = scg_pipes();
+	$gws = scg_gateways();
+	$groups = scg_gateway_groups();
+	$asdown = array();
+	$asup = array();
+	$owned = 0;
+	foreach ((array)($s['gw'] ?? array()) as $name => $c) {
+		if (!is_array($c) || !isset($gws[$name])) {
+			/* Gateway gibt es nicht (mehr): Eintrag bleibt, wird nicht benutzt */
+			continue;
+		}
+		$f = (string)($c['follow'] ?? '');
+		if ($f !== '') {
+			if ($gws[$name]['kind'] != 'vpn') {
+				$errors[] = scg_t('%s: only VPN gateways can follow a gateway group.', $name);
+			} elseif (!isset($groups[$f])) {
+				$errors[] = scg_t('%s: gateway group "%s" does not exist.', $name, $f);
+			}
+			continue;
+		}
+		$d = (string)($c['down'] ?? '');
+		$u = (string)($c['up'] ?? '');
+		if (($d === '') != ($u === '')) {
+			$errors[] = scg_t('%s: select a download and an upload limiter, or none.', $name);
+			continue;
+		}
+		if ($d === '') {
+			continue;
+		}
+		$ok = true;
+		foreach (array_unique(array($d, $u)) as $p) {
+			if (!isset($pipes[$p])) {
+				$errors[] = scg_t('%s: limiter "%s" does not exist.', $name, $p);
+				$ok = false;
+			}
+		}
+		if ($d === $u) {
+			$errors[] = scg_t('%s: download and upload limiter must be different.', $name);
+			$ok = false;
+		}
+		if ($ok) {
+			$owned++;
+			$asdown[$d] = true;
+			$asup[$u] = true;
+		}
+	}
+	foreach (array_keys(array_intersect_key($asdown, $asup)) as $p) {
+		$errors[] = scg_t('Limiter "%s" is used for download on one gateway and for upload on another.', $p);
+	}
+	if ($owned == 0) {
+		$errors[] = scg_t('Queues per gateway: assign a download and an upload limiter to at least one gateway.');
+	}
+	$tags = array();
+	foreach ((array)($s['vlans'] ?? array()) as $v) {
+		if (empty($v['enable'])) {
+			continue;
+		}
+		$t = (string)($v['tag'] ?? '');
+		if (!preg_match('/^[A-Za-z0-9]{1,10}$/', $t)) {
+			$errors[] = scg_t('Tag for %s must be 1-10 characters [A-Za-z0-9].', $v['if']);
+		} elseif (isset($tags[strtolower($t)])) {
+			$errors[] = scg_t('Tag "%s" is used twice.', $t);
+		}
+		$tags[strtolower($t)] = true;
+	}
+	return $owned;
+}
