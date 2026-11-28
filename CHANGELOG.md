@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.26
+- Reflector selection is skipped while the default route uses another WAN
+  than the measured one (failover to a backup line): the list download and
+  test pings would cost the backup line's data volume and pick reflectors
+  by its latencies. The old selection stays; the page shows the reason.
+  A selection made over another WAN (recorded in the selection file) is
+  renewed automatically once the main WAN is back (issue #20).
+
 ## 0.6.25
 - Autorate, failover (gateway groups): the service checks every 5 s which
   interface the default route uses. If it is another physical WAN than the

@@ -2036,8 +2036,23 @@ function scg_ts_select($force_list = false) {
 	}
 	@file_put_contents(SCG_AR_TS_LOCK, (string)getmypid());
 	$cfg = scg_ar_settings();
+	/*
+	 * Nur ueber das gemessene WAN auswaehlen. Laeuft die Standardroute gerade
+	 * ueber eine Ersatzleitung (Failover), wuerden Liste und Testpings deren
+	 * Datenvolumen kosten und Reflektoren nach deren Laufzeiten gewaehlt.
+	 */
+	$wan = scg_ar_wan($cfg);
+	$def = scg_ar_default_iface();
+	if ($wan && $def !== null && $def !== $wan[1] && !scg_if_is_tunnel($def)) {
+		$old = scg_ts_selection() ?: array('t' => 0, 'chosen' => array(), 'spare' => array(), 'tested' => 0, 'answered' => 0, 'country' => '', 'src' => '');
+		$old['err'] = "default route via {$def} instead of {$wan[1]}, selection skipped";
+		@file_put_contents(SCG_AR_TS_SEL . '.tmp', json_encode($old));
+		@rename(SCG_AR_TS_SEL . '.tmp', SCG_AR_TS_SEL);
+		@unlink(SCG_AR_TS_LOCK);
+		return $old;
+	}
 	$out = array('t' => time(), 'country' => '', 'src' => '', 'tested' => 0, 'answered' => 0,
-		'chosen' => array(), 'spare' => array(), 'err' => '');
+		'chosen' => array(), 'spare' => array(), 'err' => '', 'wan' => $def);
 	$country = strtoupper(trim((string)$cfg['ts_country']));
 	if ($country === '') {
 		$country = scg_ts_trace_country();
@@ -2578,6 +2593,11 @@ function scg_ar_run() {
 					$ts_sel_mtime = @filemtime(SCG_AR_TS_SEL);
 				}
 				$need = ($smt === false || $smt < time() - SCG_AR_TS_SEL_AGE || count($ts_used) < 2);
+				/* Auswahl ueber ein anderes WAN getroffen (z. B. waehrend eines Failovers): neu auswaehlen */
+				$selw = (scg_ts_selection() ?: array())['wan'] ?? null;
+				if ($wan && $selw !== null && $selw !== '' && $selw !== $wan[1]) {
+					$need = true;
+				}
 				if ($need && $now >= $ts_next_spawn) {
 					scg_ts_spawn_select();
 					$ts_next_spawn = $now + 600;
