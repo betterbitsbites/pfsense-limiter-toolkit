@@ -483,6 +483,8 @@ function scg_default_settings($scheme = 'simple') {
 		'gamenets_extra' => '',
 		'asn_url' => 'https://asn.ipinfo.app/api/text/list/AS%s',
 		'localnets' => '10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 224.0.0.0/4 fc00::/7 fe80::/10 ff00::/8',
+		'mode' => 'single',   /* 'single' | 'gateway' (0.7.0, Queues pro Gateway) */
+		'gw' => array(),      /* Gateway => array('down', 'up', 'cap', 'follow') */
 	);
 	foreach (scg_classes($scheme) as $c => $d) {
 		$s['classes'][$c] = array('weight' => $d['weight'], 'aqm' => 'codel', 'qlimit' => '');
@@ -2288,4 +2290,167 @@ function shaperclassgen_deinstall() {
 	}
 	@unlink('/var/tmp/scg_speedtest.bin');
 	return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Queues pro Gateway (0.7.0): Grundlagen                              */
+/* ------------------------------------------------------------------ */
+/*
+ * Einstellungen (siehe docs/design-0.7.0.md):
+ *   'mode' => 'single' (wie bisher: Limiter je Interface in vlans[].down/up)
+ *           | 'gateway' (Klassen per pf-Tag, Queues je Gateway)
+ *   'gw'   => Gateway-Name => array(
+ *               'down' => Limitername | '',  'up' => Limitername | '',
+ *               'cap'  => bool (begrenztes Datenvolumen),
+ *               'follow' => '' | Name einer Gateway-Gruppe (nur VPN: Tunnel
+ *                           laeuft ueber diese Gruppe, nimmt die Limiter des
+ *                           gerade aktiven Mitglieds))
+ */
+
+/* Gateways aus System > Routing: Name => array(name, if, real, descr, ipproto, kind wan|vpn, default) */
+function scg_gateways() {
+	$list = array();
+	if (function_exists('return_gateways_array')) {
+		$list = (array)@return_gateways_array(false, false, true);
+	} else {
+		foreach ((array)scg_cfg_get('gateways/gateway_item', array()) as $g) {
+			if (is_array($g) && !empty($g['name'])) {
+				$list[$g['name']] = $g;
+			}
+		}
+	}
+	$descr = function_exists('get_configured_interface_with_descr') ? get_configured_interface_with_descr() : array();
+	$out = array();
+	foreach ($list as $name => $g) {
+		if (!is_array($g) || empty($g['interface']) || !empty($g['disabled'])) {
+			continue;
+		}
+		$if = $g['friendlyiface'] ?? $g['interface'];
+		if (!isset($descr[$if])) {
+			/* return_gateways_array liefert teils das echte Interface */
+			foreach ($descr as $fif => $d) {
+				if (scg_if_real($fif) === $g['interface']) {
+					$if = $fif;
+				}
+			}
+		}
+		$real = scg_if_real($if);
+		$out[(string)($g['name'] ?? $name)] = array('name' => (string)($g['name'] ?? $name), 'if' => $if, 'real' => $real,
+			'descr' => $descr[$if] ?? $if, 'ipproto' => $g['ipprotocol'] ?? 'inet',
+			'kind' => scg_if_is_tunnel($real) ? 'vpn' : 'wan', 'default' => !empty($g['isdefaultgw']) || !empty($g['defaultgw']));
+	}
+	return $out;
+}
+
+/* Gateway-Gruppen: Name => array(Gateway-Name => Tier) */
+function scg_gateway_groups() {
+	$out = array();
+	foreach ((array)scg_cfg_get('gateways/gateway_group', array()) as $grp) {
+		if (!is_array($grp) || empty($grp['name'])) {
+			continue;
+		}
+		$m = array();
+		foreach ((array)($grp['item'] ?? array()) as $it) {
+			$p = explode('|', (string)$it);
+			if ($p[0] !== '') {
+				$m[$p[0]] = intval($p[1] ?? 1);
+			}
+		}
+		asort($m);
+		$out[$grp['name']] = $m;
+	}
+	return $out;
+}
+
+/* Status der Gateways (pfSense-Ueberwachung): Name => 'online' | 'down' | 'unknown' */
+function scg_gw_status() {
+	$out = array();
+	if (function_exists('return_gateways_status')) {
+		foreach ((array)@return_gateways_status(true) as $name => $st) {
+			$s = strtolower((string)($st['status'] ?? ''));
+			$out[$name] = ($s === 'down' || $s === 'force_down' || strpos($s, 'down') !== false) ? 'down' : ($s === '' ? 'unknown' : 'online');
+		}
+	}
+	return $out;
+}
+
+/* Aktives Mitglied einer Gruppe: niedrigstes Tier, das nicht "down" ist; sonst null */
+function scg_gw_group_active($group, $status = null) {
+	$groups = scg_gateway_groups();
+	if (!isset($groups[$group])) {
+		return null;
+	}
+	$status = $status ?? scg_gw_status();
+	foreach ($groups[$group] as $gw => $tier) {
+		if (($status[$gw] ?? 'unknown') !== 'down') {
+			return $gw;
+		}
+	}
+	return null;
+}
+
+/*
+ * Limiter-Paare im Modus "gateway": Nummer (1..) => array('down', 'up', 'gws' => Gateways).
+ * Gleiche Limiter bei mehreren Gateways = ein Paar. Gateways mit 'follow'
+ * bekommen kein eigenes Paar. Reihenfolge: wie in scg_gateways().
+ */
+function scg_gw_pairs($s) {
+	$pairs = array();
+	$idx = array();
+	foreach (scg_gateways() as $name => $g) {
+		$c = $s['gw'][$name] ?? null;
+		if (!is_array($c) || !empty($c['follow']) || ($c['down'] ?? '') === '' || ($c['up'] ?? '') === '') {
+			continue;
+		}
+		$k = $c['down'] . '|' . $c['up'];
+		if (!isset($idx[$k])) {
+			$idx[$k] = count($pairs) + 1;
+			$pairs[$idx[$k]] = array('down' => $c['down'], 'up' => $c['up'], 'gws' => array());
+		}
+		$pairs[$idx[$k]]['gws'][] = $name;
+	}
+	return $pairs;
+}
+
+/*
+ * Paar-Nummer eines Gateways oder null. Bei 'follow' das Paar des aktiven
+ * Mitglieds der Gruppe ($active = Gateway-Name, sonst aus dem Status).
+ */
+function scg_gw_pair_of($s, $gw, $active = null) {
+	$c = $s['gw'][$gw] ?? null;
+	if (!is_array($c)) {
+		return null;
+	}
+	if (!empty($c['follow'])) {
+		$gw = $active ?? scg_gw_group_active($c['follow']);
+		if ($gw === null) {
+			return null;
+		}
+	}
+	foreach (scg_gw_pairs($s) as $n => $p) {
+		if (in_array($gw, $p['gws'], true)) {
+			return $n;
+		}
+	}
+	return null;
+}
+
+/* Gateway mit begrenztem Datenvolumen? */
+function scg_gw_cap($s, $gw) {
+	return !empty($s['gw'][$gw]['cap']);
+}
+
+/* Queue-Name im Modus "gateway": D<Paar>_<Tag>_<Klasse> bzw. U<Paar>_... (max. 32 Zeichen) */
+function scg_qname_gw($dir, $n, $tag, $cls) {
+	return ($dir == 'down' ? 'D' : 'U') . intval($n) . '_' . $tag . '_' . $cls;
+}
+
+/* pf-Tag fuer Interface und Klasse */
+function scg_pftag($tag, $cls) {
+	return 'SCG_' . $tag . '_' . $cls;
+}
+
+/* Tag-Vorschlag aus dem Interface-Namen: nur Buchstaben/Ziffern, gross, max. 10 */
+function scg_tag_suggest($descr) {
+	return substr(strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$descr)), 0, 10);
 }

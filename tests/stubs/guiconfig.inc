@@ -45,3 +45,21 @@ function pfSense_get_interface_stats($r) { $t = microtime(true) - 1794200000;
   $rates = ['igb0'=>[700e6, 12e6], 'igb1'=>[4e6, 500e6], 'igb1.10'=>[1e6, 150e6], 'igb1.20'=>[6e6, 40e6], 'igb1.30'=>[2e6, 20e6], 'ovpnc1'=>[225e6, 0.8e6]];  // bit/s rein, raus
   return ['inbytes' => $rates[$r][0]/8*$t, 'outbytes' => $rates[$r][1]/8*$t]; }
 $config['system']['language'] = getenv('SCG_LANG') ?: 'en_US';
+/* Gateways (0.7.0): from $config['gateways']; status from $GLOBALS['FAKE_GWSTATUS'] (name => 'online'|'down') */
+function return_gateways_array($disabled = false, $localhost = false, $inactive = false) {
+	global $config;
+	$out = array();
+	foreach (($config['gateways']['gateway_item'] ?? array()) as $g) {
+		$g['friendlyiface'] = $g['interface'];
+		$g['interface'] = get_real_interface($g['interface']);
+		$out[$g['name']] = $g;
+	}
+	return $out;
+}
+function return_gateways_status($byname = false) {
+	$out = array();
+	foreach (($GLOBALS['FAKE_GWSTATUS'] ?? array()) as $n => $st) {
+		$out[$n] = array('name' => $n, 'status' => $st);
+	}
+	return $out;
+}
