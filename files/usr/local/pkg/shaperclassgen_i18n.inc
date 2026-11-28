@@ -94,6 +94,8 @@ function scg_dict_de() {
 		'Rule "%s" refers to the removed queue %s.' => 'Regel „%s“ verweist auf die entfernte Queue %s.',
 		'The address list for %s (%s) is empty or could not be loaded. No rules were created for it.' => 'Die Adressliste für %s (%s) ist leer oder konnte nicht geladen werden. Dafür wurden keine Regeln erzeugt.',
 		'No interface enabled - nothing to generate.' => 'Kein Interface aktiviert – nichts zu erzeugen.',
+		'No gateway has limiters - nothing to generate.' => 'Kein Gateway hat Limiter – nichts zu erzeugen.',
+		'Gateway %s follows %s, but the active member of the group has no limiters. Its traffic is not shaped for now.' => 'Gateway %s folgt %s, aber das aktive Mitglied der Gruppe hat keine Limiter. Sein Verkehr wird vorerst nicht geshapt.',
 		'Note: limiter %s uses %s. Child queues need WF2Q+ (or QFQ), otherwise the weights have no effect.' => 'Hinweis: Limiter %s nutzt %s. Child-Queues brauchen WF2Q+ (oder QFQ), sonst greifen die Gewichte nicht.',
 		'Limiter %s does not exist.' => 'Limiter %s existiert nicht.',
 		'The name %s is already used by a limiter or queue.' => 'Der Name %s ist bereits als Limiter oder Queue vergeben.',
