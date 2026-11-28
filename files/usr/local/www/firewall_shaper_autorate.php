@@ -325,6 +325,8 @@ function dir_rows($d, $label, $a, $pipes) {
 				<?php if ($tsbusy): ?><span class="text-info"><i class="fa-solid fa-spinner fa-spin"></i> <?=scg_t('selection running')?></span><?php endif; ?>
 				<button type="submit" form="scg_tsselect" class="btn btn-xs btn-default" style="margin-left:10px" <?=$tsbusy ? 'disabled' : ''?>><i class="fa-solid fa-magnifying-glass"></i> <?=scg_t('Select reflectors now')?></button>
 			</div>
+		</div>
+		<div class="row">
 			<div class="col-sm-3 form-group">
 				<label><?=scg_t('Measure throughput at')?></label>
 				<?php if ($gwmode): ?>

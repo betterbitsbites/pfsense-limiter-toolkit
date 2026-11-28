@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.0 (test, branch v0.7.0)
+- **Queues per gateway** (issue #20, design in `docs/design-0.7.0.md`): new
+  shaping mode next to the old one. Limiters are assigned to gateways
+  (System > Routing) instead of to interfaces; the interface rules only mark
+  traffic with interface and class (pf tag); on each gateway interface
+  floating `match out … tagged` rules put it into the class queues of that
+  gateway's limiters (`D<n>_/U<n>_<tag>_<class>`). The queue follows the line a
+  connection actually leaves through (failover, load balancing). VPN gateways
+  can follow a gateway group (OpenVPN client over a failover group): their
+  rules switch to the active member's limiters. Latency probes per gateway.
+- Gateways can be marked **"Limited data volume"**: Autorate pings such a
+  line only with the echo targets, once per second, and not at all while it
+  is idle; no reflectors, no latency probes, no reflector selection, no speed
+  test.
+- **Autorate per gateway:** own min/base/max and learned base per gateway;
+  only the active gateway (default route or active member of the default
+  group) is controlled; reflector selection per gateway.
+- Class Generator: tag prefilled from the interface name; WAN members of
+  gateway groups are not offered as shaped interfaces.
+- Limiter Live: limiter panels with gateway and active/standby, classes and
+  totals over all limiter pairs, active gateway / data cap / sleeping pings.
+- Autorate page: "Measure throughput at", "Ping interval" and "Congestion
+  threshold" were hidden with ping type Echo since 0.6.12.
+- `tests/run.sh` also fails on PHP parse errors.
+
 ## 0.6.26
 - Reflector selection is skipped while the default route uses another WAN
   than the measured one (failover to a backup line): the list download and
