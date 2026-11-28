@@ -567,6 +567,28 @@ function scg_dict_de() {
 		'pf does not show which connection uses which queue, so this list shows candidates: connections of shaped interfaces that started before the last Generate / Update (they may have no queue or an outdated one; ending them makes the program reconnect through the current queues), connections started from the internet (port forwards are not shaped yet), and connections of pfSense itself (e.g. VPN tunnels, not shaped by design). Rate = since the previous query.' => 'pf zeigt nicht, welche Verbindung welche Queue nutzt; die Liste zeigt daher Kandidaten: Verbindungen geshapter Interfaces, die vor dem letzten Generate / Update begannen (vielleicht ohne oder mit veralteter Queue; beenden lässt das Programm über die aktuellen Queues neu verbinden), aus dem Internet gestartete Verbindungen (Port-Weiterleitungen werden noch nicht geshapt) und Verbindungen der pfSense selbst (z. B. VPN-Tunnel, absichtlich nicht geshapt). Rate = seit der vorigen Abfrage.',
 		'short spike, no direction clearly congested' => 'kurzer Ausschlag, keine Richtung klar gestaut',
 		'Replies that arrived after 2 s: Autorate pings %s, latency probes %s' => 'Antworten, die erst nach 2 s kamen: Autorate-Pings %s, Latenz-Proben %s',
+		/* 0.7.0 Teil C: Autorate pro Gateway */
+		'%s, %s: enter minimum, base and maximum (Mbit/s, minimum <= base <= maximum) or leave all three empty.' => '%s, %s: Minimum, Basis und Maximum eintragen (Mbit/s, Minimum <= Basis <= Maximum) oder alle drei leer lassen.',
+		'%s: Autorate is switched on for this gateway, but no values are entered.' => '%s: Autorate ist für dieses Gateway eingeschaltet, aber es sind keine Werte eingetragen.',
+		'Switch Autorate on for at least one gateway.' => 'Autorate für mindestens ein Gateway einschalten.',
+		'Active gateway' => 'Aktives Gateway',
+		'Autorate per gateway' => 'Autorate pro Gateway',
+		'Gateway' => 'Gateway',
+		'On' => 'An',
+		'Min.' => 'Min.',
+		'Max.' => 'Max.',
+		'Ping method' => 'Ping-Art',
+		'active' => 'aktiv',
+		'standby' => 'Bereitschaft',
+		'data cap' => 'Datenvolumen',
+		'echo' => 'Echo',
+		'ICMP timestamp, reflectors' => 'ICMP-Timestamp, Reflektoren',
+		'echo 1/s, only under load' => 'Echo 1/s, nur bei Last',
+		'interface of the active gateway' => 'Interface des aktiven Gateways',
+		'not controlled on this gateway' => 'auf diesem Gateway nicht geregelt',
+		'pings sleeping (line idle)' => 'Pings schlafen (Leitung frei)',
+		'No gateway has limiters yet. Assign limiters to the gateways in the Class Generator (Limiters per gateway).' => 'Noch kein Gateway hat Limiter. Im Klassen-Generator (Limiter pro Gateway) den Gateways Limiter zuordnen.',
+		'Autorate controls only the limiters of the active gateway: the gateway that carries the default route, or the active member of the default gateway group. When the active gateway changes (failover), Autorate notices it within about 10 s and continues with the values and the own learned base of that gateway; the limiters of the other gateways keep their configured bandwidth. Gateways without a check mark are only measured. With a data cap only the ping targets below are pinged, once per second, and only while the line carries traffic: after 30 s of idle line the pings sleep (throughput is read from the interface counters) and resume as soon as traffic starts. Reflectors, their selection and the latency probes are off for such a gateway.' => 'Autorate regelt nur die Limiter des aktiven Gateways: das Gateway, über das die Standardroute läuft, oder das aktive Mitglied der Standard-Gateway-Gruppe. Wechselt das aktive Gateway (Failover), merkt Autorate das innerhalb von etwa 10 s und regelt mit den Werten und der eigenen gelernten Basis dieses Gateways weiter; die Limiter der anderen Gateways behalten ihre konfigurierte Bandbreite. Gateways ohne Haken werden nur gemessen. Mit Datenvolumen werden nur die Ping-Ziele unten angepingt, einmal pro Sekunde und nur, solange Verkehr auf der Leitung ist: nach 30 s freier Leitung schlafen die Pings (der Durchsatz kommt von den Interface-Zählern) und laufen wieder, sobald Verkehr beginnt. Reflektoren, ihre Auswahl und die Latenz-Proben sind für ein solches Gateway aus.',
 	);
 	return $d;
 }
