@@ -138,6 +138,11 @@ History of changes: `CHANGELOG.md`.
   1/s; reflectors and latency probes pause. Gateway-group members count as
   WAN (`scg_gwgroup_ifaces`); gateways for static routes on internal
   interfaces do not.
+- **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
+  latency (and timestamp upload base) of every target per line (`gw:<name>`
+  in gateway mode, `main` / `fo:<if>` in single mode; memory file key
+  `refl_line`). A line without saved values learns them from its first
+  samples.
 - **Service config re-read:** the long-running service re-reads the config
   with `scg_cfg_reload()` (`config_read_file(true, false)` on 2.7+;
   `parse_config()` does not exist on 2.9) when `config.xml` changes or when

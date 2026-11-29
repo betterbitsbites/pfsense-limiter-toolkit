@@ -82,7 +82,7 @@ $cfg['learnbase'] = true;
 $pr = scg_ar_gw_profiles($cfg, $s);
 $gws = scg_gateways();
 $ar = new SCGAutorate($cfg, array('learned' => array('down' => array('pipe' => 'LimDown', 'kbit' => 700000)),
-	'learned_gw' => array('GW_WAN' => array('down' => 500000, 'up' => 18000))), true);
+	'learned_gw' => array('GW_WAN' => array('down' => 500000, 'up' => 18000)), 'refl_line' => array()), true);
 check(!$ar->dirs, 'gateway mode: no directions before an active gateway is set');
 $ar->resolve(array(1 => array('name' => 'Backup_Down'), 2 => array('name' => 'Backup_Up'), 3 => array('name' => 'LimDown'), 4 => array('name' => 'LimUp')));
 $pipes = array(1 => array('bw' => 1, 'bytes' => 0), 2 => array('bw' => 1, 'bytes' => 0), 3 => array('bw' => 1, 'bytes' => 0), 4 => array('bw' => 1, 'bytes' => 0));

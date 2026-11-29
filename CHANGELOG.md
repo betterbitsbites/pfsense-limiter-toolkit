@@ -24,6 +24,12 @@
 - Autorate page: "Measure throughput at", "Ping interval" and "Congestion
   threshold" were hidden with ping type Echo since 0.6.12.
 - `tests/run.sh` also fails on PHP parse errors.
+- Autorate keeps the **base latency per line** (each gateway; in the single
+  mode the main WAN and the failover line): a slower backup line learns its
+  own base latency instead of inheriting the main line's, which made every
+  ping look like congestion and pushed the limits and the learned base to the
+  minimum. Learned base per gateway from earlier 0.7.0 test builds is reset
+  once.
 
 ## 0.6.26
 - Reflector selection is skipped while the default route uses another WAN

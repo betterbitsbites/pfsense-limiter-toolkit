@@ -1031,6 +1031,16 @@ class SCGAutorate {
 	public $tsInfo = array();       /* Herkunft der Reflektoren fuer die Anzeige */
 	private $savedBase = array();
 	private $savedUp = array();
+	/*
+	 * Grundlatenzen je Leitung: jede Leitung (Gateway im Modus "gateway",
+	 * Haupt-WAN bzw. Failover-Interface im Einzel-Modus) hat ihre eigene
+	 * Grundlatenz je Ziel. Sonst gilt auf einer langsameren Leitung jede
+	 * Probe als Stau. lineKey = aktuelle Leitung, lineBase = Schluessel =>
+	 * array('refl' => ip => ms, 'tsup' => ip => ms).
+	 */
+	private $lineKey = null;
+	private $lineBase = array();
+	private $lineLegacy = false;    /* Gedaechtnisdatei ohne Grundlatenzen je Leitung */
 	public $discarded = 0;        /* wegen Verarbeitungspause verworfene Proben */
 	public $source = array('kind' => 'limiter');   /* woher "erreicht" kommt */
 
@@ -1077,6 +1087,15 @@ class SCGAutorate {
 		$learned = isset($saved['learned']) && is_array($saved['learned']) ? $saved['learned'] : array();
 		$this->bkLearned = isset($saved['learned_bk']) && is_array($saved['learned_bk']) ? $saved['learned_bk'] : array();
 		$this->gwLearned = isset($saved['learned_gw']) && is_array($saved['learned_gw']) ? $saved['learned_gw'] : array();
+		$this->lineBase = isset($saved['refl_line']) && is_array($saved['refl_line']) ? $saved['refl_line'] : array();
+		$this->lineLegacy = !isset($saved['refl_line']);
+		if ($this->lineLegacy) {
+			/*
+			 * Aeltere Datei: die gelernte Basis je Gateway entstand mit der
+			 * Grundlatenz einer anderen Leitung (falsche Staus) - einmal verwerfen.
+			 */
+			$this->gwLearned = array();
+		}
 		$this->singleLearned = $learned;
 		/* Modus "gateway": Richtungen setzt erst setGateway() */
 		foreach ($this->gwmode ? array() : array('down', 'up') as $d) {
@@ -1101,6 +1120,63 @@ class SCGAutorate {
 		foreach ($this->echoIps as $ip) {
 			$this->refl[$ip] = $this->newRefl($ip, $this->tsmode ? 'ref' : 'ctl', false);
 		}
+		if (!$this->gwmode) {
+			$this->switchLine('main');
+		}
+	}
+
+	/* Grundlatenzen der laufenden Leitung (Ziele und gemerkte) */
+	private function lineSnapshot() {
+		$b = $this->savedBase;
+		$u = $this->savedUp;
+		foreach ($this->refl as $ip => $r) {
+			if ($r['baseline'] !== null) {
+				$b[$ip] = round($r['baseline'], 2);
+			}
+			if ($r['upbase'] !== null) {
+				$u[$ip] = round($r['upbase'], 2);
+			}
+		}
+		return array('refl' => $b, 'tsup' => $u);
+	}
+
+	/*
+	 * Leitung wechseln: Grundlatenzen der bisherigen merken, die der neuen
+	 * laden. Eine Leitung ohne gemerkte Werte lernt sie frisch (erste Probe,
+	 * danach faellt die Grundlatenz schnell nach). Nur beim allerersten Aufruf
+	 * mit einer alten Gedaechtnisdatei gelten deren Werte fuer die erste Leitung.
+	 */
+	function switchLine($key) {
+		$key = (string)$key;
+		if ($this->lineKey === $key) {
+			return;
+		}
+		if ($this->lineKey !== null) {
+			$this->lineBase[$this->lineKey] = $this->lineSnapshot();
+		}
+		if (isset($this->lineBase[$key]) && is_array($this->lineBase[$key])) {
+			$this->savedBase = is_array($this->lineBase[$key]['refl'] ?? null) ? $this->lineBase[$key]['refl'] : array();
+			$this->savedUp = is_array($this->lineBase[$key]['tsup'] ?? null) ? $this->lineBase[$key]['tsup'] : array();
+		} elseif (!($this->lineKey === null && $this->lineLegacy)) {
+			$this->savedBase = array();
+			$this->savedUp = array();
+		}
+		$this->lineKey = $key;
+		foreach ($this->refl as $ip => &$r) {
+			$r['baseline'] = isset($this->savedBase[$ip]) && is_numeric($this->savedBase[$ip]) ? floatval($this->savedBase[$ip]) : null;
+			$r['upbase'] = ($r['ts'] && isset($this->savedUp[$ip]) && is_numeric($this->savedUp[$ip])) ? floatval($this->savedUp[$ip]) : null;
+			$r['rtt'] = null;
+			$r['delta'] = null;
+			$r['dup'] = null;
+			$r['ddown'] = null;
+		}
+		unset($r);
+		$this->refSamples = array();
+	}
+
+	/* Schluessel der aktuellen Leitung (Diagnose/Tests) */
+	function lineKey() {
+		return $this->lineKey;
 	}
 
 	/* Neue Richtung (Werte in kbit/s) */
@@ -1604,12 +1680,17 @@ class SCGAutorate {
 		foreach ($this->mainVals as $d => $mv) {
 			$l[$d]['kbit'] = round($mv['learned']);
 		}
+		$lines = $this->lineBase;
+		if ($this->lineKey !== null) {
+			$lines[$this->lineKey] = $this->lineSnapshot();
+		}
 		if ($this->gwmode) {
 			/* Einzel-Modus-Werte unveraendert behalten (Rueckkehr zu "single") */
 			return array('refl' => $b, 'tsup' => $u, 'learned' => $this->singleLearned, 'learned_bk' => $this->bkLearned,
-				'learned_gw' => $this->gwLearnedNow());
+				'learned_gw' => $this->gwLearnedNow(), 'refl_line' => $lines);
 		}
-		return array('refl' => $b, 'tsup' => $u, 'learned' => $l, 'learned_bk' => $lb, 'learned_gw' => $this->gwLearned);
+		return array('refl' => $b, 'tsup' => $u, 'learned' => $l, 'learned_bk' => $lb, 'learned_gw' => $this->gwLearned,
+			'refl_line' => $lines);
 	}
 
 	/* Gelernte Basis je Gateway, das aktive mit den laufenden Werten */
@@ -1644,6 +1725,7 @@ class SCGAutorate {
 			}
 		}
 		$this->gwLearned = $this->gwLearnedNow();
+		$this->switchLine('gw:' . ($name === null ? '' : (string)$name));
 		$this->dirs = array();
 		$this->gw = null;
 		$this->gwcap = false;
@@ -1749,6 +1831,7 @@ class SCGAutorate {
 				unset($x);
 			}
 		}
+		$this->switchLine($this->failover === null ? 'main' : 'fo:' . $this->failover['if']);
 		$this->freshStart($this->failover === null || $this->failover['profile'] === 'backup');
 	}
 
