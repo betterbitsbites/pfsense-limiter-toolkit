@@ -9,6 +9,10 @@ $config['gateways'] = array(
 	),
 );
 $GLOBALS['FAKE_GWSTATUS'] = array('GW_WAN' => 'online', 'GW_LTE' => 'online');
+/* Autorate maximum = limiter bandwidth: backup limiters 40/20 Mbit/s */
+$__bk = array($config['dnshaper']['queue'][0]['bandwidth'] ?? null, $config['dnshaper']['queue'][1]['bandwidth'] ?? null);
+$config['dnshaper']['queue'][0]['bandwidth']['item'][0] = array('bw' => '40', 'bwscale' => 'Mb');
+$config['dnshaper']['queue'][1]['bandwidth']['item'][0] = array('bw' => '20', 'bwscale' => 'Mb');
 $s = scg_load_settings();
 $s['mode'] = 'gateway';
 $s['gw'] = array('GW_WAN' => array('down' => 'LimDown', 'up' => 'LimUp', 'cap' => false, 'follow' => ''),
@@ -64,3 +68,10 @@ $ar->setFailover('igb2', 'LTE', 300.0);
 check($ar->refl['192.0.2.1']['baseline'] == 45.0, 'next failover: backup base latency remembered');
 
 unset($config['gateways'], $GLOBALS['FAKE_GWSTATUS']);
+foreach (array(0, 1) as $__i) {
+	if ($__bk[$__i] === null) {
+		unset($config['dnshaper']['queue'][$__i]['bandwidth']);
+	} else {
+		$config['dnshaper']['queue'][$__i]['bandwidth'] = $__bk[$__i];
+	}
+}

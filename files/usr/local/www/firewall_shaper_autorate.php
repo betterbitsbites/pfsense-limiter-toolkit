@@ -83,9 +83,11 @@ if ($_POST) {
 				}
 				$e = array('enable' => !empty($row['enable']));
 				foreach (array('down', 'up') as $d) {
-					foreach (array('min', 'base', 'max') as $k) {
+					foreach (array('min', 'base') as $k) {
 						$e[$d][$k] = trim(str_replace(',', '.', (string)($row["{$d}_{$k}"] ?? '')));
 					}
+					/* Maximum = Bandbreite des Limiters; nur mitspeichern, wenn Minimum/Basis eingetragen sind */
+					$e[$d]['max'] = ($e[$d]['min'] !== '' || $e[$d]['base'] !== '') ? $gwprof[$name][$d]['max'] : '';
 				}
 				$a['gw'][$name] = scg_ar_gw_norm($e);
 			}
@@ -362,10 +364,11 @@ function dir_rows($d, $label, $a, $pipes) {
 					<td><small><?=h($gp['pipes']['down'])?><br><?=h($gp['pipes']['up'])?></small></td>
 					<td><input type="checkbox" name="gwp[<?=$gi?>][enable]" value="1" <?=$gp['enable'] ? 'checked' : ''?>></td>
 					<?php foreach (array('down', 'up') as $d): $mb = scg_ar_pipe_cfg_mbit($gp['pipes'][$d]); ?>
-						<?php foreach (array('min', 'base', 'max') as $k): ?>
-							<td><input class="form-control input-sm" style="min-width:5em" type="text" name="gwp[<?=$gi?>][<?=$d?>_<?=$k?>]" value="<?=h($gp[$d][$k])?>"
-								<?=($k === 'max' && $mb) ? 'placeholder="' . h(round($mb, 3)) . '"' : ''?>></td>
+						<?php foreach (array('min', 'base') as $k): ?>
+							<td><input class="form-control input-sm" style="min-width:5em" type="text" name="gwp[<?=$gi?>][<?=$d?>_<?=$k?>]" value="<?=h($gp[$d][$k])?>"></td>
 						<?php endforeach; ?>
+							<td><input class="form-control input-sm" style="min-width:5em" type="text" readonly value="<?=h($gp[$d]['max'])?>"
+								title="<?=h(scg_t('Bandwidth of the limiter %s (Firewall > Traffic Shaper > Limiters)', $gp['pipes'][$d]))?>"></td>
 					<?php endforeach; ?>
 					<td><small><?=$gp['cap'] ? scg_t('echo 1/s, only under load') : ((($a['pingmode'] ?? 'echo') === 'ts') ? scg_t('ICMP timestamp, reflectors') : scg_t('echo'))?></small></td>
 				</tr>
@@ -375,6 +378,7 @@ function dir_rows($d, $label, $a, $pipes) {
 		</div>
 		<?php endif; ?>
 		<p class="help-block"><?=scg_t('Every gateway with its own limiters and a check mark is controlled by its own Autorate process, whenever it is online or carries traffic; several gateways can be controlled at the same time (e.g. load balancing, or a gateway marked down that still carries traffic). pfSense decides which gateway a connection uses, the queues and Autorate follow. Each gateway has its own learned base and pings from its own address. Gateways without a check mark are only measured. A gateway reported down without traffic keeps its base value. With a data cap only the ping targets below are pinged, once per second, and only while the line carries traffic: after 30 s of idle line the pings sleep (throughput is read from the interface counters) and resume as soon as traffic starts. Reflectors, their selection and the latency probes are off for such a gateway. The latency probes run on the gateway that carries the default route.')?></p>
+		<p class="help-block"><?=scg_t('<b>Maximum</b> is the bandwidth of the limiter (Firewall > Traffic Shaper > Limiters); change it there. Autorate never sets a limiter above it.')?></p>
 		<?php else: ?>
 		<table class="table table-condensed">
 			<thead><tr><th><?=scg_t('Direction')?></th><th>Limiter</th><th><?=scg_t('Minimum (Mbit/s)')?></th><th><?=scg_t('Base (Mbit/s)')?></th><th><?=scg_t('Maximum (Mbit/s)')?></th><th></th></tr></thead>

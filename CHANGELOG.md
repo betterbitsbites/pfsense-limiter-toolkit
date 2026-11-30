@@ -26,7 +26,9 @@
   on the gateway with the default route.
 - Autorate page: state of every gateway (controlling, idle, pings sleeping,
   gateway down, paused, off) with current limits; "Select reflectors now"
-  per gateway. Limiter Live: state per limiter pair, one Autorate block per
+  per gateway. The **maximum** per gateway is the bandwidth of its limiter
+  (Firewall > Traffic Shaper > Limiters), shown read-only; only minimum and
+  base are entered. Limiter Live: state per limiter pair, one Autorate block per
   gateway, gateway selector for the graphs (5 min, history, latency).
 - Class Generator: tag prefilled from the interface name; WAN members of
   gateway groups are not offered as shaped interfaces.

@@ -12,6 +12,10 @@ $config['gateways'] = array(
 	'gateway_group' => array(array('name' => 'GRP_FAILOVER', 'item' => array('GW_WAN|1|address', 'GW_LTE|2|address'))),
 );
 $GLOBALS['FAKE_GWSTATUS'] = array('GW_WAN' => 'online', 'GW_LTE' => 'online', 'GW_WAN2' => 'online', 'GW_VPN' => 'online');
+/* Autorate maximum = limiter bandwidth: backup limiters 100/10 Mbit/s */
+$__bk = array($config['dnshaper']['queue'][0]['bandwidth'] ?? null, $config['dnshaper']['queue'][1]['bandwidth'] ?? null);
+$config['dnshaper']['queue'][0]['bandwidth']['item'][0] = array('bw' => '100', 'bwscale' => 'Mb');
+$config['dnshaper']['queue'][1]['bandwidth']['item'][0] = array('bw' => '10', 'bwscale' => 'Mb');
 $s = scg_load_settings();
 $s['mode'] = 'gateway';
 /* GW_WAN and GW_WAN2 share one pair; GW_LTE has its own; GW_VPN follows the group */
@@ -196,3 +200,10 @@ foreach (scg_ar_gw_status_files() as $f) {
 check(scg_ar_pid_alive(getmypid()) && !scg_ar_pid_alive(0), 'pid check');
 
 unset($config['gateways'], $GLOBALS['FAKE_GWSTATUS']);
+foreach (array(0, 1) as $__i) {
+	if ($__bk[$__i] === null) {
+		unset($config['dnshaper']['queue'][$__i]['bandwidth']);
+	} else {
+		$config['dnshaper']['queue'][$__i]['bandwidth'] = $__bk[$__i];
+	}
+}

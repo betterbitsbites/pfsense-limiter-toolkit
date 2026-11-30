@@ -11,6 +11,9 @@ $config['gateways'] = array(
 	'gateway_group' => array(array('name' => 'GRP_FAILOVER', 'item' => array('GW_WAN|1|address', 'GW_LTE|2|address'))),
 );
 $GLOBALS['FAKE_GWSTATUS'] = array('GW_WAN' => 'online', 'GW_LTE' => 'online', 'GW_VPN' => 'online');
+/* Limiter bandwidths = Autorate maximum per gateway (Backup 20/5, main 800/47) */
+$config['dnshaper']['queue'][0]['bandwidth']['item'][0] = array('bw' => '20', 'bwscale' => 'Mb');
+$config['dnshaper']['queue'][1]['bandwidth']['item'][0] = array('bw' => '5', 'bwscale' => 'Mb');
 $s = scg_load_settings();
 $s['mode'] = 'gateway';
 $s['gw'] = array('GW_WAN' => array('down' => 'LimDown', 'up' => 'LimUp', 'cap' => false, 'follow' => ''),
@@ -31,7 +34,11 @@ check(!$pr['GW_LTE']['enable'] && $pr['GW_LTE']['down']['min'] === '' && $pr['GW
 	'other pair: empty, off, with data cap flag and its limiters');
 $a['gw']['GW_LTE'] = array('enable' => '1', 'down' => array('min' => 1, 'base' => 5, 'max' => 20), 'up' => array('min' => 0.5, 'base' => 2, 'max' => 5));
 $pr = scg_ar_gw_profiles($a, $s);
-check($pr['GW_LTE']['enable'] === true && $pr['GW_LTE']['down']['max'] === '20' && $pr['GW_LTE']['stored'], 'stored profile normalized');
+check($pr['GW_LTE']['enable'] === true && $pr['GW_LTE']['down']['max'] === '20' && $pr['GW_LTE']['up']['max'] === '5' && $pr['GW_LTE']['stored'], 'stored profile normalized, maximum = limiter bandwidth');
+$a2 = $a;
+$a2['gw']['GW_LTE']['down']['max'] = 99;
+$pr2 = scg_ar_gw_profiles($a2, $s);
+check($pr2['GW_LTE']['down']['max'] === '20' && $pr2['GW_WAN']['up']['max'] === '47', 'stored maximum ignored, limiter bandwidth wins');
 
 /* Validation */
 $e = array();
@@ -116,7 +123,7 @@ $off['enable'] = false;
 $ar->setGateway('GW_WAN', $pr['GW_WAN'], $gws['GW_WAN'], 500.0);
 $rest = $ar->setGateway('GW_LTE', $off, $gws['GW_LTE'], 600.0);
 $ap = $ar->tick(601.0, $pipes, array('down' => 0, 'up' => 0));
-check($rest === array('LimDown', 'LimUp') && !$ap && $ar->dirs['down']['state'] === 'gw_off' && $ar->dirs['down']['shaper'] == 500,
+check($rest === array('LimDown', 'LimUp') && !$ap && $ar->dirs['down']['state'] === 'gw_off' && $ar->dirs['down']['shaper'] == 20000,
 	'profile off: limiters keep their configured bandwidth, state gw_off');
 check(scg_ar_state_text('gw_off') !== 'gw_off', 'state text for gw_off');
 

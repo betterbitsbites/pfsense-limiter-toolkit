@@ -152,6 +152,11 @@ function scg_ar_gw_profiles($a, $s = null) {
 				}
 				$e['stored'] = false;
 			}
+			/* Maximum = Bandbreite des Limiters (Firewall > Traffic Shaper > Limiters), nicht eintragbar */
+			foreach (array('down', 'up') as $d) {
+				$mb = scg_ar_pipe_cfg_mbit($p[$d]);
+				$e[$d]['max'] = $mb > 0 ? scg_ar_mbit_str($mb) : '';
+			}
 			$g = $gws[$gw] ?? array();
 			$out[$gw] = $e + array('pair' => $n, 'pipes' => array('down' => $p['down'], 'up' => $p['up']),
 				'cap' => scg_gw_cap($s, $gw), 'if' => $g['if'] ?? '', 'real' => $g['real'] ?? '', 'descr' => $g['descr'] ?? '');
@@ -288,6 +293,11 @@ function scg_ar_cap_sleep($sleeping, $idleSince, $now, $rates, $secs = 30) {
 	return array($sleeping || ($now - $idleSince) >= $secs, $idleSince);
 }
 
+/* Mbit/s als kurzer Text: 10, 0.5, 22.5 */
+function scg_ar_mbit_str($mb) {
+	return rtrim(rtrim(sprintf('%.3f', floatval($mb)), '0'), '.');
+}
+
 /* Konfigurierte Bandbreite eines Limiters in Mbit/s (erste Bandbreitenzeile) */
 function scg_ar_pipe_cfg_mbit($name) {
 	foreach ((array)scg_cfg_get('dnshaper/queue', array()) as $p) {
@@ -399,7 +409,11 @@ function scg_ar_validate_gw($a, &$errors, $s = null) {
 				continue;
 			}
 			if (count($set) < 3 || scg_ar_vals_kbit($c[$d]) === null) {
-				$errors[] = scg_t('%s, %s: enter minimum, base and maximum (Mbit/s, minimum <= base <= maximum) or leave all three empty.', $gw, $lbl);
+				if (($c[$d]['max'] ?? '') === '') {
+					$errors[] = scg_t('%s, %s: the limiter has no bandwidth; set it under Firewall > Traffic Shaper > Limiters.', $gw, $lbl);
+				} else {
+					$errors[] = scg_t('%s, %s: enter minimum and base (Mbit/s, minimum <= base <= %s, the bandwidth of the limiter) or leave both empty.', $gw, $lbl, $c[$d]['max']);
+				}
 				continue;
 			}
 			$dirs++;
