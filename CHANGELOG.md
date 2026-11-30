@@ -28,7 +28,12 @@
   gateway down, paused, off) with current limits; "Select reflectors now"
   per gateway. The **maximum** per gateway is the bandwidth of its limiter
   (Firewall > Traffic Shaper > Limiters), shown read-only; only minimum and
-  base are entered. Limiter Live: state per limiter pair, one Autorate block per
+  base are entered.
+- Reflector selection: postponed while the line is congested (congestion
+  window or a cut in the last 2 minutes; under congestion every candidate
+  looks slow); if the country lookup over a gateway fails, the country of
+  the last selection is used instead of the worldwide list; clearer error
+  when all candidates lose too much in the 20 s test. Limiter Live: state per limiter pair, one Autorate block per
   gateway, gateway selector for the graphs (5 min, history, latency).
 - Class Generator: tag prefilled from the interface name; WAN members of
   gateway groups are not offered as shaped interfaces.

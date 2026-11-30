@@ -232,6 +232,9 @@ function scg_arp_tssel_html($tssel, $tsbusy, $gw) {
 	if ($tssel && !empty($tssel['chosen'])) {
 		$o .= h($tssel['country'] ?: '-') . ' &middot; ' . h(date('Y-m-d H:i', (int)$tssel['t'])) . ' &middot; ' .
 			scg_t('%d tested, %d answered', (int)$tssel['tested'], (int)$tssel['answered']);
+		if (($tssel['country_from'] ?? '') === 'previous') {
+			$o .= ' (' . scg_t('country lookup failed, country of the last selection used') . ')';
+		}
 		if (($tssel['src'] ?? '') === 'subregion') {
 			$o .= ' (' . scg_t('too few in the country, region added') . ')';
 		} elseif (($tssel['src'] ?? '') === 'world') {

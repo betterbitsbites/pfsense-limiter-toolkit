@@ -606,6 +606,7 @@ function scg_dict_de() {
 		'%s, %s: enter minimum and base (Mbit/s, minimum <= base <= %s, the bandwidth of the limiter) or leave both empty.' => '%s, %s: Minimum und Basis eintragen (Mbit/s, Minimum <= Basis <= %s, die Bandbreite des Limiters) oder beide leer lassen.',
 		'Bandwidth of the limiter %s (Firewall > Traffic Shaper > Limiters)' => 'Bandbreite des Limiters %s (Firewall > Traffic Shaper > Limiters)',
 		'<b>Maximum</b> is the bandwidth of the limiter (Firewall > Traffic Shaper > Limiters); change it there. Autorate never sets a limiter above it.' => '<b>Maximum</b> ist die Bandbreite des Limiters (Firewall > Traffic Shaper > Limiters); dort ändern. Autorate setzt einen Limiter nie darüber.',
+		'country lookup failed, country of the last selection used' => 'Land-Abfrage gescheitert, Land der letzten Auswahl verwendet',
 		/* Ende Teil F */
 		/* 0.7.0 Part G: Limiter Live with several active gateways (Issue #22) */
 		'Several gateways are controlled at once. Choose whose latency and throughput the graphs show.' => 'Mehrere Gateways werden gleichzeitig geregelt. Hier wählen, wessen Latenz und Durchsatz die Graphen zeigen.',

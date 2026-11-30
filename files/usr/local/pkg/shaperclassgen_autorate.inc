@@ -1679,6 +1679,23 @@ class SCGAutorate {
 	}
 
 	/* Liefert mindestens ein Timestamp-Reflektor Antworten (letzte 5 s)? */
+	/*
+	 * Leitung gerade gestaut? Stau im Fenster oder eine Absenkung in den
+	 * letzten $secs s. Dann keine Reflektor-Auswahl: unter Stau sehen alle
+	 * Kandidaten langsam aus oder verlieren Antworten.
+	 */
+	function congested($now, $secs = 120) {
+		if ($this->bloat) {
+			return true;
+		}
+		foreach ($this->cuts as $c) {
+			if (($c['t'] ?? 0) >= $now - $secs) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	function tsActive($now) {
 		foreach ($this->refl as $r) {
 			if ($r['role'] === 'ctl' && $r['ts'] && $r['last'] >= $now - 5) {
@@ -2682,6 +2699,26 @@ function scg_ts_trace_country($bind = null) {
 	return '';
 }
 
+/*
+ * Zuletzt bestimmtes Land (zwei Buchstaben) aus den Auswahldateien: zuerst
+ * die des Gateways $gw, dann die gemeinsame und die der anderen Gateways.
+ * '' wenn keine Auswahl ein Land kennt.
+ */
+function scg_ts_known_country($gw = null) {
+	$files = array(scg_ts_sel_path($gw), SCG_AR_TS_SEL);
+	foreach (glob(preg_replace('/\.json$/', '_*.json', SCG_AR_TS_SEL)) ?: array() as $f) {
+		$files[] = $f;
+	}
+	foreach (array_unique($files) as $f) {
+		$j = json_decode((string)@file_get_contents($f), true);
+		$c = is_array($j) ? strtoupper((string)($j['country'] ?? '')) : '';
+		if (preg_match('/^[A-Z]{2}$/', $c)) {
+			return $c;
+		}
+	}
+	return '';
+}
+
 /* Oeffentliche IPv4-Adresse? */
 function scg_ts_public_ip($ip) {
 	return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
@@ -3017,6 +3054,13 @@ function scg_ts_select($force_list = false, $want = null) {
 	if ($country === '') {
 		$country = scg_ts_trace_country($bind);
 		$out['country_auto'] = true;
+		if ($country === '') {
+			/* Abfrage gescheitert (z. B. kurzer Aussetzer): Land der letzten Auswahl dieses oder eines anderen Gateways */
+			$country = scg_ts_known_country($gw);
+			if ($country !== '') {
+				$out['country_from'] = 'previous';
+			}
+		}
 	}
 	$out['country'] = $country;
 	$cand = scg_ts_candidates($country, $force_list);
@@ -3131,7 +3175,8 @@ function scg_ts_select($force_list = false, $want = null) {
 		$out['chosen'] = array_map($desc, $rk['chosen']);
 		$out['spare'] = array_map($desc, $rk['spare']);
 		if (!$out['chosen']) {
-			$out['err'] = 'no reflector answered';
+			$out['err'] = $out['answered'] > 0 ? 'all candidates lost more than 5 % in the 20 s test (line congested?), old selection kept'
+				: 'no reflector answered';
 		}
 	}
 	/* Keine brauchbare Auswahl: alte behalten, nur Zeit und Fehler vermerken */
@@ -3414,6 +3459,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 	$ts_spare = array();
 	$ts_sel_mtime = null;
 	$ts_next_spawn = 0;
+	$ts_wait_logged = false;
 	$ts_lossnap = array();
 	/* Failover: Standardroute alle 5 s pruefen, Wechsel erst nach 2 gleichen Ergebnissen */
 	$fo_next = 0;
@@ -3772,7 +3818,16 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 					$need = true;
 				}
 				/* Modus "gateway": Auswahl ueber dieses Gateway, nicht solange es down ist (eine Auswahl gleichzeitig) */
+				/* Unter Stau nicht auswaehlen (Kandidaten saehen langsam aus); in einer Minute erneut pruefen */
+				if ($need && $now >= $ts_next_spawn && $ar->congested($now)) {
+					if (!$ts_wait_logged) {
+						syslog(LOG_NOTICE, 'ShaperClassGen Autorate: reflector selection' . ($tsgw !== null ? " for {$tsgw}" : '') . ' postponed, the line is congested');
+						$ts_wait_logged = true;
+					}
+					$ts_next_spawn = $now + 60;
+				}
 				if ($need && $now >= $ts_next_spawn && !($child && ($bind === null || $ar->gwstate === 'down'))) {
+					$ts_wait_logged = false;
 					$busy = scg_ts_select_running();
 					scg_ts_spawn_select($tsgw);
 					$ts_next_spawn = $now + ($busy ? 60 : 600);
