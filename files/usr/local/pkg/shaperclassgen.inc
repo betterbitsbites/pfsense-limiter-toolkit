@@ -2844,9 +2844,8 @@ function scg_gw_follow_refresh($status = null) {
 		$stored[$gw] = $changed[$gw];
 	}
 	scg_gw_follow_write($stored);
-	if (function_exists('log_error')) {
-		log_error('ShaperClassGen: gateway rules follow the active group member (' . implode(', ', $what) . ')');
-	}
+	/* Hinweis, kein Fehler (log_error schreibt auf pfSense 2.9 "ERROR" davor) */
+	syslog(LOG_NOTICE, 'ShaperClassGen: gateway rules follow the active group member (' . implode(', ', $what) . ')');
 	return array_keys($changed);
 }
 
