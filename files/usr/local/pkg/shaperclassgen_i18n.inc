@@ -587,6 +587,27 @@ function scg_dict_de() {
 		'pings sleeping (line idle)' => 'Pings schlafen (Leitung frei)',
 		'No gateway has limiters yet. Assign limiters to the gateways in the Class Generator (Limiters per gateway).' => 'Noch kein Gateway hat Limiter. Im Klassen-Generator (Limiter pro Gateway) den Gateways Limiter zuordnen.',
 		'Autorate controls only the limiters of the active gateway: the gateway that carries the default route, or the active member of the default gateway group. When the active gateway changes (failover), Autorate notices it within about 10 s and continues with the values and the own learned base of that gateway; the limiters of the other gateways keep their configured bandwidth. Gateways without a check mark are only measured. With a data cap only the ping targets below are pinged, once per second, and only while the line carries traffic: after 30 s of idle line the pings sleep (throughput is read from the interface counters) and resume as soon as traffic starts. Reflectors, their selection and the latency probes are off for such a gateway.' => 'Autorate regelt nur die Limiter des aktiven Gateways: das Gateway, über das die Standardroute läuft, oder das aktive Mitglied der Standard-Gateway-Gruppe. Wechselt das aktive Gateway (Failover), merkt Autorate das innerhalb von etwa 10 s und regelt mit den Werten und der eigenen gelernten Basis dieses Gateways weiter; die Limiter der anderen Gateways behalten ihre konfigurierte Bandbreite. Gateways ohne Haken werden nur gemessen. Mit Datenvolumen werden nur die Ping-Ziele unten angepingt, einmal pro Sekunde und nur, solange Verkehr auf der Leitung ist: nach 30 s freier Leitung schlafen die Pings (der Durchsatz kommt von den Interface-Zählern) und laufen wieder, sobald Verkehr beginnt. Reflektoren, ihre Auswahl und die Latenz-Proben sind für ein solches Gateway aus.',
+		/* 0.7.0 Part G: Limiter Live with several active gateways (Issue #22) */
+		'Several gateways are controlled at once. Choose whose latency and throughput the graphs show.' => 'Mehrere Gateways werden gleichzeitig geregelt. Hier wählen, wessen Latenz und Durchsatz die Graphen zeigen.',
+		'Graphs for' => 'Graphen für',
+		'Default route (%s)' => 'Standardroute (%s)',
+		'controlling' => 'regelt',
+		'Online or carrying traffic: Autorate controls the limiters of this gateway' => 'Online oder mit Verkehr: Autorate regelt die Limiter dieses Gateways',
+		'Online without traffic: pings run, the limits return to the base' => 'Online ohne Verkehr: Pings laufen, die Limits gehen zur Basis zurück',
+		'gateway down' => 'Gateway down',
+		'pfSense reports the gateway down and it carries no traffic: limits at the base' => 'pfSense meldet das Gateway als down und es trägt keinen Verkehr: Limits auf der Basis',
+		'paused' => 'pausiert',
+		'Speed test running: Autorate paused' => 'Speedtest läuft: Autorate pausiert',
+		'off' => 'aus',
+		'No Autorate process for this gateway (Autorate off for it, or the service is stopped); the limiters keep their configured bandwidth' => 'Kein Autorate-Prozess für dieses Gateway (Autorate dafür aus oder Dienst gestoppt); die Limiter behalten ihre eingestellte Bandbreite',
+		'No latency data for gateway %s right now (pings sleeping, gateway down or process starting).' => 'Gerade keine Latenzdaten für Gateway %s (Pings ruhen, Gateway down oder Prozess startet).',
+		'Its interface carries the default route; latency per interface is measured here' => 'Sein Interface trägt die Standardroute; die Latenz pro Interface wird hier gemessen',
+		'Last cut: %s from %s to %s' => 'Letzte Absenkung: %s von %s auf %s',
+		'Cuts (5 min)' => 'Absenkungen (5 min)',
+		'No limits reported by this process.' => 'Dieser Prozess meldet keine Limits.',
+		'No gateway is controlled by Autorate.' => 'Kein Gateway wird von Autorate geregelt.',
+		'Queues per gateway: %s of %s gateways controlled' => 'Queues pro Gateway: %s von %s Gateways geregelt',
+		/* end of Part G */
 	);
 	return $d;
 }
