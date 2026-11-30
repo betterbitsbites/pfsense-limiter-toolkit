@@ -14,13 +14,24 @@
   line only with the echo targets, once per second, and not at all while it
   is idle; no reflectors, no latency probes, no reflector selection, no speed
   test.
-- **Autorate per gateway:** own min/base/max and learned base per gateway;
-  only the active gateway (default route or active member of the default
-  group) is controlled; reflector selection per gateway.
+- **Autorate per gateway, several at once** (issue #22): one Autorate
+  process per gateway with its own limiters (a parent process starts and
+  watches them). Each gateway has its own min/base/max, learned base, base
+  latency, minute history and reflector selection, and pings from its own
+  interface address (pfSense sends it out of that WAN). A gateway is
+  controlled whenever it carries traffic – also a gateway marked down that
+  still carries traffic; online without traffic = idle, reported down
+  without traffic = limits at base. pfSense decides which gateway is used;
+  there is no active/standby switching any more. Latency per interface runs
+  on the gateway with the default route.
+- Autorate page: state of every gateway (controlling, idle, pings sleeping,
+  gateway down, paused, off) with current limits; "Select reflectors now"
+  per gateway. Limiter Live: state per limiter pair, one Autorate block per
+  gateway, gateway selector for the graphs (5 min, history, latency).
 - Class Generator: tag prefilled from the interface name; WAN members of
   gateway groups are not offered as shaped interfaces.
-- Limiter Live: limiter panels with gateway and active/standby, classes and
-  totals over all limiter pairs, active gateway / data cap / sleeping pings.
+- Limiter Live: limiter panels with gateway names, classes and totals over
+  all limiter pairs, data cap / sleeping pings.
 - Autorate page: "Measure throughput at", "Ping interval" and "Congestion
   threshold" were hidden with ping type Echo since 0.6.12.
 - `tests/run.sh` also fails on PHP parse errors.
