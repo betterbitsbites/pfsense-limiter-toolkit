@@ -33,7 +33,12 @@
   window or a cut in the last 2 minutes; under congestion every candidate
   looks slow); if the country lookup over a gateway fails, the country of
   the last selection is used instead of the worldwide list; clearer error
-  when all candidates lose too much in the 20 s test. Limiter Live: state per limiter pair, one Autorate block per
+  when all candidates lose too much in the long test.
+- Reflector selection per gateway runs in parallel (one lock per gateway);
+  "selection running" only shows for that gateway. The long test checks the
+  candidates in groups of four (the rate the service uses later) for 10 s
+  each, with the line's own loss (echo targets) added to the 5 % limit;
+  values of a failed test are kept in the selection file (`failed`). Limiter Live: state per limiter pair, one Autorate block per
   gateway, gateway selector for the graphs (5 min, history, latency).
 - Class Generator: tag prefilled from the interface name; WAN members of
   gateway groups are not offered as shaped interfaces.

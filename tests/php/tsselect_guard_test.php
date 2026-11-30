@@ -34,3 +34,10 @@ foreach ($bak as $f => $c) {
 		file_put_contents($f, $c);
 	}
 }
+
+/* One selection lock per gateway: a running selection for GW_A does not block GW_B */
+$la = scg_ar_gw_path(SCG_AR_TS_LOCK, 'GW_A');
+file_put_contents($la, (string)getmypid());
+check(scg_ts_select_running('GW_A') && !scg_ts_select_running('GW_B') && !scg_ts_select_running(), 'lock of GW_A only blocks GW_A');
+@unlink($la);
+check(!scg_ts_select_running('GW_A'), 'lock removed: GW_A free again');

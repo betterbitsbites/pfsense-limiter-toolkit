@@ -441,7 +441,7 @@ function dir_rows($d, $label, $a, $pipes) {
 				<?php else: foreach ($tsgws as $gwn => $gsel): ?>
 				<div class="scg-tsgw" data-gw="<?=h($gwn)?>" style="margin-bottom:6px">
 					<b><?=h(scg_t('Current selection for %s', $gwn))?>:</b>
-					<?=scg_arp_tssel_html($gsel, $tsbusy, $gwn)?>
+					<?=scg_arp_tssel_html($gsel, scg_ts_select_running($gwn), $gwn)?>
 				</div>
 				<?php endforeach; endif; ?>
 			</div>

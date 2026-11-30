@@ -2818,8 +2818,10 @@ function scg_ts_candidates($country, $force = false) {
 		pclose($fh);
 		if (!empty($f['rows'])) {
 			$data = array('t' => time(), 'country' => $country, 'src' => $f['src'], 'total' => $f['total'], 'rows' => $f['rows']);
-			@file_put_contents(SCG_AR_TS_CAND . '.tmp', json_encode($data));
-			@rename(SCG_AR_TS_CAND . '.tmp', SCG_AR_TS_CAND);
+			/* eigener Zwischenname: Auswahlen mehrerer Gateways koennen gleichzeitig laufen */
+			$tmp = SCG_AR_TS_CAND . '.' . getmypid() . '.tmp';
+			@file_put_contents($tmp, json_encode($data));
+			@rename($tmp, SCG_AR_TS_CAND);
 		}
 	}
 	/* Download gescheitert: alte Liste weiter verwenden */
@@ -2994,8 +2996,9 @@ function scg_ts_valid($ts) {
 	return $hold >= 0 && $hold <= 1000;
 }
 
-function scg_ts_select_running() {
-	$pid = intval(@file_get_contents(SCG_AR_TS_LOCK));
+/* Laeuft eine Auswahl? Eine Sperre je Gateway: Auswahlen verschiedener Gateways laufen parallel (eigene Adressen) */
+function scg_ts_select_running($gw = null) {
+	$pid = intval(@file_get_contents(scg_ar_gw_path(SCG_AR_TS_LOCK, $gw)));
 	if ($pid <= 0) {
 		return false;
 	}
@@ -3005,7 +3008,7 @@ function scg_ts_select_running() {
 
 /* Auswahl im Hintergrund starten (Dienst, Einstellungsseite) */
 function scg_ts_spawn_select($gw = null) {
-	if (scg_ts_select_running()) {
+	if (scg_ts_select_running($gw)) {
 		return;
 	}
 	$arg = ($gw === null || $gw === '') ? '' : ' gw ' . escapeshellarg((string)$gw);
@@ -3019,10 +3022,11 @@ function scg_ts_spawn_select($gw = null) {
  * auch zurueck. $want = Gateway (Modus "gateway"), null = das der Standardroute.
  */
 function scg_ts_select($force_list = false, $want = null) {
-	if (scg_ts_select_running()) {
+	$lock = scg_ar_gw_path(SCG_AR_TS_LOCK, $want);
+	if (scg_ts_select_running($want)) {
 		return null;
 	}
-	@file_put_contents(SCG_AR_TS_LOCK, (string)getmypid());
+	@file_put_contents($lock, (string)getmypid());
 	$cfg = scg_ar_settings();
 	/*
 	 * Nur ueber das gemessene WAN auswaehlen. Laeuft die Standardroute gerade
@@ -3040,7 +3044,7 @@ function scg_ts_select($force_list = false, $want = null) {
 		$old = scg_ts_selection($gw) ?: array('t' => 0, 'chosen' => array(), 'spare' => array(), 'tested' => 0, 'answered' => 0, 'country' => '', 'src' => '');
 		$old['err'] = $skip;
 		scg_ts_sel_write($old, $gw);
-		@unlink(SCG_AR_TS_LOCK);
+		@unlink($lock);
 		return $old;
 	}
 	$out = array('t' => time(), 'country' => '', 'src' => '', 'tested' => 0, 'answered' => 0,
@@ -3123,48 +3127,75 @@ function scg_ts_select($force_list = false, $want = null) {
 		 * Zeiten liefert, faellt heraus. Die drei kurzen Runden oben finden
 		 * Hosts nicht, die bei Dauerlast Antworten verlieren.
 		 */
+		/*
+		 * In Gruppen zu SCG_AR_TS_COUNT Reflektoren, je 10 s: so viele
+		 * Anfragen gleichzeitig wie spaeter im Dienst. Alle 12 auf einmal
+		 * (60/s) verloren ueber manche Mobilfunk-Leitungen allein durch die
+		 * Rate Antworten. Daneben die Echo-Ziele 1/s: verliert die Leitung
+		 * selbst, darf ein Reflektor entsprechend mehr verlieren.
+		 */
 		$long = array();
 		foreach ($rk['chosen'] as $ip) {
 			$long[$ip] = array('rtt' => array(), 'valid' => 0, 'up' => array(), 'sent' => 0);
 		}
-		$end = microtime(true) + 20;
-		$next = microtime(true);
-		while ($long && microtime(true) < $end) {
-			if (microtime(true) >= $next) {
-				foreach (array_keys($long) as $ip) {
-					$pinger->sendTs($ip);
-					$long[$ip]['sent']++;
-				}
-				$next += 0.2;
+		$echo = array();
+		foreach (scg_ar_iplist($cfg['reflectors'] ?? '') as $eip) {
+			if (!isset($long[$eip])) {
+				$echo[$eip] = array(0, 0);
 			}
-			foreach ($pinger->receive(20000) as $a) {
-				if (isset($long[$a[0]])) {
-					$long[$a[0]]['rtt'][] = $a[1];
-					if (scg_ts_valid($a[4] ?? null)) {
-						$long[$a[0]]['valid']++;
-						$long[$a[0]]['up'][] = scg_ts_owd($a[4])[0];
+		}
+		$take = function ($a) use (&$long, &$echo) {
+			if (isset($long[$a[0]]) && ($a[4] ?? null) !== null) {
+				$long[$a[0]]['rtt'][] = $a[1];
+				if (scg_ts_valid($a[4])) {
+					$long[$a[0]]['valid']++;
+					$long[$a[0]]['up'][] = scg_ts_owd($a[4])[0];
+				}
+			} elseif (isset($echo[$a[0]]) && ($a[4] ?? null) === null) {
+				$echo[$a[0]][1]++;
+			}
+		};
+		foreach (array_chunk(array_keys($long), SCG_AR_TS_COUNT) as $group) {
+			$end = microtime(true) + 10;
+			$next = microtime(true);
+			$enext = microtime(true);
+			while (microtime(true) < $end) {
+				if (microtime(true) >= $next) {
+					foreach ($group as $ip) {
+						$pinger->sendTs($ip);
+						$long[$ip]['sent']++;
 					}
+					$next += 0.2;
+				}
+				if (microtime(true) >= $enext) {
+					foreach (array_keys($echo) as $eip) {
+						$pinger->send($eip);
+						$echo[$eip][0]++;
+					}
+					$enext += 1.0;
+				}
+				foreach ($pinger->receive(20000) as $a) {
+					$take($a);
 				}
 			}
 		}
 		$t0 = microtime(true);
 		while (microtime(true) < $t0 + 1.5) {
 			foreach ($pinger->receive(100000) as $a) {
-				if (isset($long[$a[0]])) {
-					$long[$a[0]]['rtt'][] = $a[1];
-					if (scg_ts_valid($a[4] ?? null)) {
-						$long[$a[0]]['valid']++;
-						$long[$a[0]]['up'][] = scg_ts_owd($a[4])[0];
-					}
-				}
+				$take($a);
 			}
 		}
+		/* Verlust der Leitung selbst (Echo-Ziele): Schwelle = 5 % plus dieser Verlust */
+		$es = array_sum(array_column($echo, 0));
+		$eloss = $es ? 100.0 * max(0, $es - array_sum(array_column($echo, 1))) / $es : 0.0;
+		$lim = 5.0 + $eloss;
+		$out['longlimit'] = round($lim, 1);
 		$kept = array();
 		$out['longtest'] = array();
 		foreach ($long as $ip => $l) {
 			$loss = $l['sent'] ? 100.0 * max(0, $l['sent'] - $l['valid']) / $l['sent'] : 100.0;
 			$out['longtest'][$ip] = round($loss, 1);
-			if ($loss <= 5) {
+			if ($loss <= $lim) {
 				$kept[$ip] = $l;
 			}
 		}
@@ -3175,8 +3206,9 @@ function scg_ts_select($force_list = false, $want = null) {
 		$out['chosen'] = array_map($desc, $rk['chosen']);
 		$out['spare'] = array_map($desc, $rk['spare']);
 		if (!$out['chosen']) {
-			$out['err'] = $out['answered'] > 0 ? 'all candidates lost more than 5 % in the 20 s test (line congested?), old selection kept'
-				: 'no reflector answered';
+			$ll = $out['longtest'] ? min($out['longtest']) : null;
+			$out['err'] = $out['answered'] > 0 ? sprintf('all candidates lost more than %.0f %% in the 10 s test (best %s %%; line congested?), old selection kept',
+				$lim, $ll === null ? '-' : $ll) : 'no reflector answered';
 		}
 	}
 	/* Keine brauchbare Auswahl: alte behalten, nur Zeit und Fehler vermerken */
@@ -3184,10 +3216,12 @@ function scg_ts_select($force_list = false, $want = null) {
 	if (!$out['chosen'] && is_array($old) && !empty($old['chosen'])) {
 		$old['err'] = $out['err'];
 		$old['t'] = $out['t'];
+		/* Werte des gescheiterten Tests zur Diagnose behalten */
+		$old['failed'] = array_intersect_key($out, array_flip(array('country', 'src', 'tested', 'answered', 'longtest', 'longlimit')));
 		$out = $old;
 	}
 	scg_ts_sel_write($out, $gw);
-	@unlink(SCG_AR_TS_LOCK);
+	@unlink($lock);
 	return $out;
 }
 
@@ -3828,7 +3862,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 				}
 				if ($need && $now >= $ts_next_spawn && !($child && ($bind === null || $ar->gwstate === 'down'))) {
 					$ts_wait_logged = false;
-					$busy = scg_ts_select_running();
+					$busy = scg_ts_select_running($tsgw);
 					scg_ts_spawn_select($tsgw);
 					$ts_next_spawn = $now + ($busy ? 60 : 600);
 				}
