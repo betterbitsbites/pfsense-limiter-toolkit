@@ -53,8 +53,17 @@ if ($_POST) {
 		scg_ar_service('restart');
 		$done = 'restarted';
 	} elseif ($act == 'tsselect') {
-		scg_ts_spawn_select();
-		$done = 'tsselect';
+		if ($gwmode) {
+			/* Auswahl je Gateway (Issue #22): nur Gateways mit eigenem Paar und ohne Datenvolumen */
+			$tsgw = (string)($_POST['ts_select_gw'] ?? '');
+			if (isset($gwprof[$tsgw]) && empty($gwprof[$tsgw]['cap'])) {
+				scg_ts_spawn_select($tsgw);
+				$done = 'tsselect';
+			}
+		} else {
+			scg_ts_spawn_select();
+			$done = 'tsselect';
+		}
 	} else {
 		$a['enable'] = !empty($_POST['enable']);
 		$a['learnbase'] = !empty($_POST['learnbase']);
@@ -145,7 +154,63 @@ if ($gwmode) {
 		}
 	}
 }
-$tssel = scg_ts_selection($gwmode ? $gwactive : null);
+/*
+ * Mehrere aktive Gateways (Issue #22): der Dienst schreibt 'multi' und je
+ * Gateway-Prozess seinen Status unter 'gws'. Ohne 'multi' (alter Dienst)
+ * bleibt die Anzeige "aktiv / Bereitschaft".
+ */
+$multi = $gwmode && !empty($status['multi']) && is_array($status['gws'] ?? null);
+$gwst = $multi ? $status['gws'] : array();
+$ncontrol = 0;
+foreach ($gwst as $gs) {
+	if (is_array($gs) && ($gs['gwstate'] ?? '') === 'control') {
+		$ncontrol++;
+	}
+}
+/* Gateway, dessen Paar ein anderer Prozess regelt (gemeinsames Limiter-Paar) */
+function scg_arp_shared_by($gwn, $gwst) {
+	foreach ($gwst as $cn => $gs) {
+		if ($cn !== $gwn && is_array($gs) && in_array($gwn, (array)($gs['gws'] ?? array()), true)) {
+			return $cn;
+		}
+	}
+	return null;
+}
+/* Zustand eines Gateway-Prozesses: array(Text, Bootstrap-Label-Klasse) */
+function scg_arp_gwstate($gs) {
+	switch (is_array($gs) ? ($gs['gwstate'] ?? '') : 'off') {
+		case 'control':
+			return array(scg_t('controlling'), 'success');
+		case 'idle':
+			return array(scg_t('idle'), 'default');
+		case 'sleeping':
+			return array(scg_t('pings sleeping'), 'default');
+		case 'down':
+			return array(scg_t('gateway down'), 'danger');
+		case 'paused':
+			return array(scg_t('paused'), 'warning');
+		case 'off':
+			return array(scg_t('off'), 'default');
+	}
+	return array(scg_t('unknown'), 'default');
+}
+/* kbit/s als Mbit/s-Text (kleine Werte mit zwei Nachkommastellen) */
+function scg_arp_mbit($kbit) {
+	$m = floatval($kbit) / 1000;
+	return (string)round($m, $m < 10 ? 2 : 1);
+}
+if ($gwmode) {
+	/* Auswahl je Gateway ohne Datenvolumen */
+	$tsgws = array();
+	foreach ($gwprof as $gwn => $gp) {
+		if (empty($gp['cap'])) {
+			$tsgws[$gwn] = scg_ts_selection($gwn);
+		}
+	}
+	$tssel = null;
+} else {
+	$tssel = scg_ts_selection(null);
+}
 $tsbusy = scg_ts_select_running();
 
 include("head.inc");
@@ -158,6 +223,40 @@ foreach ($msgs as $m) {
 }
 
 scg_tabs('autorate');
+
+/* Reflektor-Auswahl als HTML; $gw = Gateway (Modus "gateway"), Knopf schickt ts_select_gw */
+function scg_arp_tssel_html($tssel, $tsbusy, $gw) {
+	$o = '';
+	if ($tssel && !empty($tssel['chosen'])) {
+		$o .= h($tssel['country'] ?: '-') . ' &middot; ' . h(date('Y-m-d H:i', (int)$tssel['t'])) . ' &middot; ' .
+			scg_t('%d tested, %d answered', (int)$tssel['tested'], (int)$tssel['answered']);
+		if (($tssel['src'] ?? '') === 'subregion') {
+			$o .= ' (' . scg_t('too few in the country, region added') . ')';
+		} elseif (($tssel['src'] ?? '') === 'world') {
+			$o .= ' (' . scg_t('country unknown or too few entries, worldwide list') . ')';
+		}
+		if (!empty($tssel['err'])) {
+			$o .= ' <span class="text-danger">&middot; ' . h($tssel['err']) . '</span>';
+		}
+		$o .= '<ul style="margin-bottom:6px">';
+		foreach ($tssel['chosen'] as $c) {
+			$o .= '<li>' . h($c['ip']) . ' &middot; ' . h($c['rtt']) . ' ms' . (($c['descr'] ?? '') !== '' ? ' &middot; ' . h($c['descr']) : '') .
+				(($c['city'] ?? '') !== '' ? ' (' . h($c['city']) . ')' : '') . '</li>';
+		}
+		$o .= '</ul>';
+	} elseif ($tssel && !empty($tssel['err'])) {
+		$o .= '<span class="text-danger">' . h($tssel['err']) . '</span>';
+	} else {
+		$o .= '<span class="text-muted">' . scg_t('none yet') . '</span>';
+	}
+	if ($tsbusy) {
+		$o .= ' <span class="text-info"><i class="fa-solid fa-spinner fa-spin"></i> ' . scg_t('selection running') . '</span>';
+	}
+	$o .= ' <button type="submit" form="scg_tsselect" class="btn btn-xs btn-default" style="margin-left:10px"' .
+		($gw !== null ? ' name="ts_select_gw" value="' . h($gw) . '"' : '') . ($tsbusy ? ' disabled' : '') .
+		'><i class="fa-solid fa-magnifying-glass"></i> ' . scg_t('Select reflectors now') . '</button>';
+	return $o;
+}
 
 function dir_rows($d, $label, $a, $pipes) {
 	$c = $a[$d];
@@ -189,10 +288,15 @@ function dir_rows($d, $label, $a, $pipes) {
 		<?php endif; ?>
 		<?php if ($status): ?>
 			&nbsp;&middot;&nbsp; Pinger: <?=h($status['mode'])?><?=$status['err'] ? ' <small class="text-muted">(' . h($status['err']) . ')</small>' : ''?>
-			<?php foreach ($status['dirs'] as $d => $x): ?>
+			<?php if ($multi): ?>
+				&nbsp;&middot;&nbsp; <b><?=$ncontrol == 1 ? scg_t('Queues per gateway: 1 gateway controlled') : h(scg_t('Queues per gateway: %d gateways controlled', $ncontrol))?></b>
+				<?php if (is_string($status['primary'] ?? null) && $status['primary'] !== ''): ?><small class="text-muted">(<?=h(scg_t('default route via %s', $status['primary']))?>)</small><?php endif; ?>
+			<?php else: ?>
+			<?php foreach ((array)($status['dirs'] ?? array()) as $d => $x): ?>
 				&nbsp;&middot;&nbsp; <?=$d == 'down' ? 'Download' : 'Upload'?>: <b><?=h(round($x['shaper'] / 1000, 1))?> Mbit/s</b> (<?=h(scg_ar_state_text($x['state']))?>)
 			<?php endforeach; ?>
-			<?php if (!empty($status['gwmode'])): ?>
+			<?php endif; ?>
+			<?php if (!$multi && !empty($status['gwmode'])): ?>
 				&nbsp;&middot;&nbsp; <?=scg_t('Active gateway')?>: <b><?=h($status['gwactive'] ?? '-')?></b>
 				<?php if (!empty($status['gwcap'])): ?><span class="label label-warning"><?=scg_t('data cap')?></span><?php endif; ?>
 				<?php if (!empty($status['sleeping'])): ?><span class="label label-default"><?=scg_t('pings sleeping (line idle)')?></span><?php endif; ?>
@@ -236,8 +340,24 @@ function dir_rows($d, $label, $a, $pipes) {
 			<?php $gi = 0; foreach ($gwprof as $gwn => $gp): ?>
 				<tr>
 					<td><b><?=h($gwn)?></b> <small class="text-muted"><?=h($gp['descr'])?></small><br>
-						<?php if ($gwn === $gwactive): ?><span class="label label-success"><?=scg_t('active')?></span><?php else: ?><span class="label label-default"><?=scg_t('standby')?></span><?php endif; ?>
+						<?php if ($multi): ?>
+							<?php $gs = $gwst[$gwn] ?? null; $shared = is_array($gs) ? null : scg_arp_shared_by($gwn, $gwst); ?>
+							<?php if ($shared !== null): ?>
+								<span class="label label-default"><?=h(scg_t('limiters controlled with %s', $shared))?></span>
+							<?php else: list($stxt, $scls) = scg_arp_gwstate($gs); ?>
+								<span class="label label-<?=$scls?> scg-gwstate" data-gw="<?=h($gwn)?>"><?=h($stxt)?></span>
+							<?php endif; ?>
+						<?php elseif ($running && !empty($status['gwmode'])): ?>
+							<?php if ($gwn === $gwactive): ?><span class="label label-success"><?=scg_t('active')?></span><?php else: ?><span class="label label-default"><?=scg_t('standby')?></span><?php endif; ?>
+						<?php else: ?>
+							<span class="label label-default scg-gwstate" data-gw="<?=h($gwn)?>"><?=scg_t('off')?></span>
+						<?php endif; ?>
 						<?php if ($gp['cap']): ?><span class="label label-warning"><?=scg_t('data cap')?></span><?php endif; ?>
+						<?php if ($multi && is_array($gs) && !empty($gs['dirs'])): ?>
+							<?php foreach (array('down' => '&darr;', 'up' => '&uarr;') as $d => $arr): if (!isset($gs['dirs'][$d])) continue; $x = $gs['dirs'][$d]; ?>
+								<br><small class="scg-gwnow" style="white-space:nowrap"><?=$arr?> <b><?=h(scg_arp_mbit($x['shaper'] ?? 0))?></b> Mbit/s<?php if (!empty($x['learnbase']) && isset($x['learned'])): ?> <span class="text-muted">(<?=h(scg_t('learned %s', scg_arp_mbit($x['learned'])))?>)</span><?php endif; ?></small>
+							<?php endforeach; ?>
+						<?php endif; ?>
 						<input type="hidden" name="gwp[<?=$gi?>][name]" value="<?=h($gwn)?>"></td>
 					<td><small><?=h($gp['pipes']['down'])?><br><?=h($gp['pipes']['up'])?></small></td>
 					<td><input type="checkbox" name="gwp[<?=$gi?>][enable]" value="1" <?=$gp['enable'] ? 'checked' : ''?>></td>
@@ -254,7 +374,7 @@ function dir_rows($d, $label, $a, $pipes) {
 		</table>
 		</div>
 		<?php endif; ?>
-		<p class="help-block"><?=scg_t('Autorate controls only the limiters of the active gateway: the gateway that carries the default route, or the active member of the default gateway group. When the active gateway changes (failover), Autorate notices it within about 10 s and continues with the values and the own learned base of that gateway; the limiters of the other gateways keep their configured bandwidth. Gateways without a check mark are only measured. With a data cap only the ping targets below are pinged, once per second, and only while the line carries traffic: after 30 s of idle line the pings sleep (throughput is read from the interface counters) and resume as soon as traffic starts. Reflectors, their selection and the latency probes are off for such a gateway.')?></p>
+		<p class="help-block"><?=scg_t('Every gateway with its own limiters and a check mark is controlled by its own Autorate process, whenever it is online or carries traffic; several gateways can be controlled at the same time (e.g. load balancing, or a gateway marked down that still carries traffic). pfSense decides which gateway a connection uses, the queues and Autorate follow. Each gateway has its own learned base and pings from its own address. Gateways without a check mark are only measured. A gateway reported down without traffic keeps its base value. With a data cap only the ping targets below are pinged, once per second, and only while the line carries traffic: after 30 s of idle line the pings sleep (throughput is read from the interface counters) and resume as soon as traffic starts. Reflectors, their selection and the latency probes are off for such a gateway. The latency probes run on the gateway that carries the default route.')?></p>
 		<?php else: ?>
 		<table class="table table-condensed">
 			<thead><tr><th><?=scg_t('Direction')?></th><th>Limiter</th><th><?=scg_t('Minimum (Mbit/s)')?></th><th><?=scg_t('Base (Mbit/s)')?></th><th><?=scg_t('Maximum (Mbit/s)')?></th><th></th></tr></thead>
@@ -306,24 +426,17 @@ function dir_rows($d, $label, $a, $pipes) {
 				<span class="help-block"><?=scg_t('Empty: automatic selection. The pfSense loads the reflector list from github.com/tievolu/timestamp-reflectors once a week (about 15 MB, only the entries of the country are kept), tests 100 random entries and uses the %d with the lowest, stable ping time, preferably from different networks. Lowest ping time from this connection means closest to its gateway. Reflectors that stop answering are replaced; the selection is renewed daily.', SCG_AR_TS_COUNT)?></span>
 			</div>
 			<div class="col-sm-12">
+				<?php if (!$gwmode): ?>
 				<b><?=scg_t('Current selection')?>:</b>
-				<?php if ($tssel && !empty($tssel['chosen'])): ?>
-					<?=h($tssel['country'] ?: '-')?> &middot; <?=h(date('Y-m-d H:i', (int)$tssel['t']))?> &middot;
-					<?=scg_t('%d tested, %d answered', (int)$tssel['tested'], (int)$tssel['answered'])?>
-					<?php if (($tssel['src'] ?? '') === 'subregion'): ?>(<?=scg_t('too few in the country, region added')?>)<?php elseif (($tssel['src'] ?? '') === 'world'): ?>(<?=scg_t('country unknown or too few entries, worldwide list')?>)<?php endif; ?>
-					<?php if (!empty($tssel['err'])): ?><span class="text-danger">&middot; <?=h($tssel['err'])?></span><?php endif; ?>
-					<ul style="margin-bottom:6px">
-					<?php foreach ($tssel['chosen'] as $c): ?>
-						<li><?=h($c['ip'])?> &middot; <?=h($c['rtt'])?> ms<?=$c['descr'] !== '' ? ' &middot; ' . h($c['descr']) : ''?><?=$c['city'] !== '' ? ' (' . h($c['city']) . ')' : ''?></li>
-					<?php endforeach; ?>
-					</ul>
-				<?php elseif ($tssel && !empty($tssel['err'])): ?>
-					<span class="text-danger"><?=h($tssel['err'])?></span>
-				<?php else: ?>
-					<span class="text-muted"><?=scg_t('none yet')?></span>
-				<?php endif; ?>
-				<?php if ($tsbusy): ?><span class="text-info"><i class="fa-solid fa-spinner fa-spin"></i> <?=scg_t('selection running')?></span><?php endif; ?>
-				<button type="submit" form="scg_tsselect" class="btn btn-xs btn-default" style="margin-left:10px" <?=$tsbusy ? 'disabled' : ''?>><i class="fa-solid fa-magnifying-glass"></i> <?=scg_t('Select reflectors now')?></button>
+				<?=scg_arp_tssel_html($tssel, $tsbusy, null)?>
+				<?php elseif (!$tsgws): ?>
+				<span class="text-muted"><?=scg_t('No gateway without data cap: reflectors are not used.')?></span>
+				<?php else: foreach ($tsgws as $gwn => $gsel): ?>
+				<div class="scg-tsgw" data-gw="<?=h($gwn)?>" style="margin-bottom:6px">
+					<b><?=h(scg_t('Current selection for %s', $gwn))?>:</b>
+					<?=scg_arp_tssel_html($gsel, $tsbusy, $gwn)?>
+				</div>
+				<?php endforeach; endif; ?>
 			</div>
 		</div>
 		<div class="row">
@@ -331,7 +444,7 @@ function dir_rows($d, $label, $a, $pipes) {
 				<label><?=scg_t('Measure throughput at')?></label>
 				<?php if ($gwmode): ?>
 				<select class="form-control" name="gwwanif">
-					<option value="iface" <?=($a['wanif'] ?? '') !== 'limiter' ? 'selected' : ''?>><?=scg_t('interface of the active gateway')?></option>
+					<option value="iface" <?=($a['wanif'] ?? '') !== 'limiter' ? 'selected' : ''?>><?=scg_t('interfaces of each gateway')?></option>
 					<option value="limiter" <?=($a['wanif'] ?? '') === 'limiter' ? 'selected' : ''?>><?=scg_t('limiter counters only')?></option>
 				</select>
 				<?php else: ?>
