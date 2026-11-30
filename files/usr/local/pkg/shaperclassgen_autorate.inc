@@ -3398,7 +3398,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 		$pinger = new SCGPingerProc($ips, intval($cfg['interval']), $bind);
 		$pinger->err = $err;
 	}
-	syslog(LOG_NOTICE, "ShaperClassGen Autorate gestartet (Pinger: {$pinger->mode})");
+	syslog(LOG_NOTICE, "ShaperClassGen Autorate started (pinger: {$pinger->mode})" . ($gwname !== null ? " for gateway {$gwname}" : ""));
 	/* Gateway-Prozess: SIGTERM (Elternprozess beendet ihn) = eigene Limiter zuruecksetzen */
 	$stop = false;
 	if ($child && function_exists('pcntl_async_signals') && function_exists('pcntl_signal')) {
