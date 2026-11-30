@@ -160,6 +160,34 @@ function scg_ar_gw_profiles($a, $s = null) {
 	return $out;
 }
 
+/*
+ * Modus "gateway" (Issue #22): Welche Gateways bekommen einen eigenen
+ * Autorate-Prozess? Einer je Limiter-Paar, dessen Profil eingeschaltet ist
+ * und gueltige Werte hat. Teilen sich mehrere Gateways ein Paar, regelt das
+ * erste Gateway des Paars mit eingeschaltetem Profil; 'gws' nennt alle
+ * Gateways des Paars (Durchsatz = Summe ihrer Interfaces).
+ * Liefert Gateway => Profil (wie scg_ar_gw_profiles) + 'gws' => array(Namen).
+ */
+function scg_ar_gw_controllers($a, $s = null) {
+	$s = $s ?? scg_load_settings();
+	$prof = scg_ar_gw_profiles($a, $s);
+	$out = array();
+	foreach (scg_gw_pairs($s) as $n => $p) {
+		foreach ($p['gws'] as $gw) {
+			$e = $prof[$gw] ?? null;
+			if ($e === null || empty($e['enable'])) {
+				continue;
+			}
+			if (scg_ar_vals_kbit($e['down']) === null && scg_ar_vals_kbit($e['up']) === null) {
+				continue;
+			}
+			$out[$gw] = $e + array('gws' => array_values($p['gws']));
+			break;
+		}
+	}
+	return $out;
+}
+
 /* Werte einer Richtung (Mbit/s-Texte) in kbit/s oder null, wenn nicht vollstaendig und gueltig */
 function scg_ar_vals_kbit($c) {
 	foreach (array('min', 'base', 'max') as $k) {
@@ -579,12 +607,30 @@ function scg_ar_service($action) {
 	mwexec('/bin/sh ' . SCG_AR_RC . ' ' . escapeshellarg($action) . ' >/dev/null 2>&1 </dev/null');
 }
 
-/* Status, wenn der Dienst ihn in den letzten 5 s geschrieben hat */
-function scg_ar_status() {
-	if (!file_exists(SCG_AR_STATUS) || filemtime(SCG_AR_STATUS) < time() - 5) {
+/*
+ * Datei je Gateway (Modus "gateway", ein Prozess je Gateway): Name vor der
+ * Endung, z. B. /var/run/scg_autorate_GW_LTE.json. $gw null/'' = gemeinsame Datei.
+ */
+function scg_ar_gw_path($file, $gw) {
+	if ($gw === null || $gw === '') {
+		return $file;
+	}
+	$san = substr(preg_replace('/[^A-Za-z0-9_.-]/', '_', (string)$gw), 0, 64);
+	return preg_replace('/(\.[a-z]+)$/', '_' . $san . '$1', $file);
+}
+
+/*
+ * Status, wenn der Dienst ihn in den letzten 5 s geschrieben hat. Modus
+ * "gateway": der Elternprozess schreibt hier den Status des Gateways mit der
+ * Standardroute ('primary') plus 'gws' => Gateway => Status jedes Prozesses.
+ */
+function scg_ar_status($gw = null) {
+	$f = scg_ar_gw_path(SCG_AR_STATUS, $gw);
+	clearstatcache(true, $f);
+	if (!file_exists($f) || filemtime($f) < time() - 5) {
 		return null;
 	}
-	$j = json_decode(@file_get_contents(SCG_AR_STATUS), true);
+	$j = json_decode(@file_get_contents($f), true);
 	return is_array($j) ? $j : null;
 }
 
@@ -2505,11 +2551,12 @@ function scg_ts_select_running() {
 }
 
 /* Auswahl im Hintergrund starten (Dienst, Einstellungsseite) */
-function scg_ts_spawn_select() {
+function scg_ts_spawn_select($gw = null) {
 	if (scg_ts_select_running()) {
 		return;
 	}
-	exec('/usr/local/bin/php -f /usr/local/pkg/shaperclassgen_autorate.php select > /dev/null 2>&1 &');
+	$arg = ($gw === null || $gw === '') ? '' : ' gw ' . escapeshellarg((string)$gw);
+	exec('/usr/local/bin/php -f /usr/local/pkg/shaperclassgen_autorate.php select' . $arg . ' > /dev/null 2>&1 &');
 }
 
 /*
@@ -2717,19 +2764,21 @@ function scg_ts_selection($gw = null) {
 }
 
 /* Langzeitverlauf auf SCG_AR_LONG_HOURS kuerzen */
-function scg_ar_long_prune() {
+function scg_ar_long_prune($gw = null) {
+	$f = scg_ar_gw_path(SCG_AR_LONG, $gw);
 	$lim = time() - SCG_AR_LONG_HOURS * 3600;
 	$keep = array();
-	foreach (scg_ar_long_read($lim) as $r) {
+	foreach (scg_ar_long_read($lim, $gw) as $r) {
 		$keep[] = json_encode($r);
 	}
-	@file_put_contents(SCG_AR_LONG . '.tmp', $keep ? implode("\n", $keep) . "\n" : '');
-	@rename(SCG_AR_LONG . '.tmp', SCG_AR_LONG);
+	@file_put_contents($f . '.tmp', $keep ? implode("\n", $keep) . "\n" : '');
+	@rename($f . '.tmp', $f);
 }
 
-function scg_ar_long_read($since) {
+/* Minutenwerte seit $since; $gw = Verlauf eines Gateways (Modus "gateway") */
+function scg_ar_long_read($since, $gw = null) {
 	$out = array();
-	$fh = @fopen(SCG_AR_LONG, 'r');
+	$fh = @fopen(scg_ar_gw_path(SCG_AR_LONG, $gw), 'r');
 	if (!$fh) {
 		return $out;
 	}
@@ -2747,9 +2796,9 @@ function scg_ar_long_read($since) {
  * Verlauf fuer den Graphen: hoechstens ~720 Punkte, laengere Zeitraeume
  * werden zu Bloecken zusammengefasst (Mittel der Mittel, Min/Max/P95 der Extreme).
  */
-function scg_ar_long_series($hours) {
+function scg_ar_long_series($hours, $gw = null) {
 	$hours = max(1, min(SCG_AR_LONG_HOURS, (int)$hours));
-	$rows = scg_ar_long_read(time() - $hours * 3600);
+	$rows = scg_ar_long_read(time() - $hours * 3600, $gw);
 	$bucket = max(60, (int)(ceil($hours * 60 / 720) * 60));
 	if ($bucket == 60) {
 		return array('bucket' => 60, 'rows' => $rows);

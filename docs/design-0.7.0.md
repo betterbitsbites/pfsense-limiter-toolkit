@@ -157,3 +157,134 @@ In mode `gateway`:
 - No names, addresses or values from a particular network in code, docs, tests.
 - Tests in `tests/php/<part>_*_test.php`; `tests/run.sh` must pass.
 - Do not touch `CHANGELOG.md`, version numbers, READMEs (done when merging).
+
+---
+
+# Several active gateways at once (Issue #22, parts E–G)
+
+The toolkit does not decide which gateway is used – pfSense does (routing,
+gateway groups, policy rules). The queues already follow the traffic (gateway
+rules). Autorate now follows too: **every gateway with its own limiter pair
+and Autorate switched on is controlled by its own process**, whenever that
+gateway is online or carries traffic. No "active / standby", no switching.
+Mode `single` (including the 0.6.25 failover) stays as it is.
+
+## Shared helpers (`shaperclassgen_autorate.inc`, already on the branch)
+
+| Function | Returns |
+|---|---|
+| `scg_ar_gw_controllers($a, $s = null)` | gateway => profile (as `scg_ar_gw_profiles`) + `gws` (all gateways of the pair); one per pair whose profile is on and has valid values; shared pair → first enabled gateway of the pair |
+| `scg_ar_gw_path($file, $gw)` | file per gateway: `/var/run/scg_autorate_<gw>.json` etc.; `$gw` null → the shared file |
+| `scg_ar_status($gw = null)` | status of one gateway process, or (null) the main status file |
+| `scg_ar_long_read($since, $gw = null)`, `scg_ar_long_series($hours, $gw = null)`, `scg_ar_long_prune($gw = null)` | minute history per gateway (`/var/db/scg_autorate_history_<gw>.jsonl`) |
+| `scg_ts_spawn_select($gw = null)` | runs `shaperclassgen_autorate.php select gw <name>` in the background |
+
+## Status format
+
+Per gateway process: `scg_ar_gw_path(SCG_AR_STATUS, <gw>)`, written every
+second, same keys as today's `status()` plus:
+
+```
+'gw'       => <gateway name>            // also in 'gwactive' (compat)
+'gws'      => array(<gateway names of the pair>)
+'gwpair'   => <pair number>
+'gwstate'  => 'control'   // online or carrying traffic, Autorate controls
+            | 'idle'      // online, no traffic: pings run, limits decay to base
+            | 'sleeping'  // data cap, idle: no pings
+            | 'down'      // pfSense reports the gateway down and no traffic: limits at base
+            | 'paused'    // speed test
+'gwonline' => bool        // scg_gw_status() not down
+'bind'     => <IPv4 address the pings are sent from> | null
+'primary'  => bool        // its interface carries the default route
+```
+
+Main file `SCG_AR_STATUS` in mode `gateway`, written by the parent process
+every second: a copy of the **primary** gateway's status (so pages that read
+top-level keys keep working; latency per interface lives there), plus
+
+```
+'multi'   => true
+'primary' => <gateway name> | null
+'gws'     => array(<gateway> => <full status of that process>)   // ordered by pair number
+```
+
+## Part E – service (`shaperclassgen_autorate.inc`, `shaperclassgen_autorate.php`, rc script)
+
+- `run` in mode `gateway` = **parent**: starts one child per
+  `scg_ar_gw_controllers()` entry with `proc_open('/usr/local/bin/php -f
+  …/shaperclassgen_autorate.php gw <name> <parent pid>')`; restarts a child
+  that exits (5 s later); stops/starts children when the controller list
+  changes (config reload as today); calls `scg_gw_follow_refresh()` every 5 s;
+  writes the main status (above). On SIGTERM/exit: terminate the children,
+  restore all pair limiters (`scg_ar_restore`). Children exit by themselves
+  when the parent is gone (check every 5 s).
+- **Child** `gw <name> <ppid>`: today's loop, fixed to one gateway
+  (`setGateway` once, no switching code). Own files via `scg_ar_gw_path`:
+  status, memory (`SCG_AR_BASELINE`), minute history (`SCG_AR_LONG`). Memory
+  migration: no own file yet → take `learned_gw[<name>]` and
+  `refl_line['gw:<name>']` from the shared memory file.
+- **Pings per gateway:** the raw socket is bound (`socket_bind`) to the
+  IPv4 address of the gateway's interface (re-read every 30 s; rebind on
+  change; no address → state `down`, no pings). pfSense sends traffic from a
+  WAN address out of that WAN (`route-to` rule "let out anything from
+  firewall host itself"). The pinger ignores replies whose destination is not
+  the bound address, and uses a base ICMP ID aligned to 64 per process
+  (`(pid * 64) & 0xffff`) so processes never share IDs. `SCGPingerProc`
+  fallback: `ping -S <address>`.
+- **Throughput:** sum of the interface counters of all gateways in `gws`.
+- **State** (`gwstate`, see above): `control` when the gateway is online
+  (`scg_gw_status`) **or** carries traffic (above the cap idle threshold,
+  `scg_ar_cap_idle` false) – a gateway marked down that still carries traffic
+  is controlled. `down` = not online and idle: limits back to base, pings
+  1/s echo only. Data cap as before (echo 1/s, sleep while idle).
+- **Latency per interface** (`latprobe`): only the child whose interface
+  carries the default route (`primary`, checked every 5 s) sends probes.
+- **Reflector selection** per gateway: `select gw <name>` binds its test
+  pings to that gateway's address; skipped for data-cap gateways and when the
+  gateway is down; no longer depends on the default route in mode `gateway`.
+  The child spawns it with `scg_ts_spawn_select(<name>)`. The lock may stay
+  global (one selection at a time).
+- Speed test pause (`SCG_AR_PAUSE`) applies to all children.
+- `scg_ar_gw_active()` stays only for "primary"; remove the switching code
+  (`$gw_switch`, `$gw_cand` …) from the loop.
+- Tests: `tests/php/multi_*_test.php` (controllers, path helper, state
+  decision, pinger ID/destination filter, memory migration, parent status
+  merge as pure functions).
+
+## Part F – Autorate page (`firewall_shaper_autorate.php`)
+
+- Table "Autorate per gateway": the "active / standby" label becomes the
+  state of that gateway's process from `scg_ar_status()['gws'][<gw>]`:
+  `control` green "controlling", `idle` grey "idle", `sleeping` "pings
+  sleeping", `down` red "gateway down", `paused` "paused", no process
+  (Autorate off for it, or service stopped) "off". Show current limits
+  (shaper down/up in Mbit/s) and learned base next to it.
+- Status line on top: "Queues per gateway: N gateways controlled" instead of
+  "Active gateway: X".
+- Reflector selection panel: one block per gateway without data cap (from
+  `scg_ts_selection(<gw>)`), each with its own "Select reflectors now"
+  button (POST `ts_select_gw=<gw>` → `scg_ts_spawn_select(<gw>)`).
+- Help text: every gateway with its own limiters and Autorate on is
+  controlled whenever it is online or carries traffic.
+- Tests: `tests/php/multi_page_test.php` with a fake main status file.
+
+## Part G – Limiter Live (`status_limiters_live.php`)
+
+- `scg_live_cfg()`: per pair `active` = state of its gateway process is
+  `control` (from `gws`); label "controlling" / "idle" / "down" /
+  "pings sleeping" instead of "active" / "standby"; several pairs can be
+  active at once.
+- Autorate panel: one row/block per gateway in `gws` (state, limits,
+  achieved, latency, cuts count); without `multi` as today.
+- Graphs (5-min combined graph, latency): a gateway selector (default
+  `primary`), data from `gws[<gw>]` (`hist`, `rhist`, `refl` …).
+- Long history: `?longhist&hours=&gw=` → `scg_ar_long_series($hours, $gw)`;
+  the selector also switches the long graph.
+- Latency per interface panel keeps using the top-level keys (primary).
+- Tests: `tests/php/multi_live_test.php` with a fake main status file.
+
+## Rules for parts E–G
+
+Same as above (texts through `scg_t`/`t`, German in `scg_dict_de`,
+`tools/i18n_check.py`, no network-specific values, `tests/run.sh` green, do
+not touch CHANGELOG, versions, READMEs, CLAUDE.md).
