@@ -603,6 +603,23 @@ function scg_dict_de() {
 		'interfaces of each gateway' => 'Interfaces des jeweiligen Gateways',
 		'Every gateway with its own limiters and a check mark is controlled by its own Autorate process, whenever it is online or carries traffic; several gateways can be controlled at the same time (e.g. load balancing, or a gateway marked down that still carries traffic). pfSense decides which gateway a connection uses, the queues and Autorate follow. Each gateway has its own learned base and pings from its own address. Gateways without a check mark are only measured. A gateway reported down without traffic keeps its base value. With a data cap only the ping targets below are pinged, once per second, and only while the line carries traffic: after 30 s of idle line the pings sleep (throughput is read from the interface counters) and resume as soon as traffic starts. Reflectors, their selection and the latency probes are off for such a gateway. The latency probes run on the gateway that carries the default route.' => 'Jedes Gateway mit eigenen Limitern und Haken wird von einem eigenen Autorate-Prozess geregelt, sobald es online ist oder Verkehr trägt; mehrere Gateways können gleichzeitig geregelt werden (z. B. Lastverteilung oder ein als down markiertes Gateway, das noch Verkehr trägt). Welches Gateway eine Verbindung nutzt, entscheidet pfSense; Queues und Autorate folgen. Jedes Gateway hat seine eigene gelernte Basis und pingt von seiner eigenen Adresse. Gateways ohne Haken werden nur gemessen. Ein als down gemeldetes Gateway ohne Verkehr bleibt auf seinem Basiswert. Mit Datenvolumen werden nur die Ping-Ziele unten angepingt, einmal pro Sekunde und nur, solange Verkehr auf der Leitung ist: nach 30 s freier Leitung schlafen die Pings (der Durchsatz kommt von den Interface-Zählern) und laufen wieder, sobald Verkehr beginnt. Reflektoren, ihre Auswahl und die Latenz-Proben sind für ein solches Gateway aus. Die Latenz-Proben laufen auf dem Gateway, über das die Standardroute geht.',
 		/* Ende Teil F */
+		/* 0.7.0 Part G: Limiter Live with several active gateways (Issue #22) */
+		'Several gateways are controlled at once. Choose whose latency and throughput the graphs show.' => 'Mehrere Gateways werden gleichzeitig geregelt. Hier wählen, wessen Latenz und Durchsatz die Graphen zeigen.',
+		'Graphs for' => 'Graphen für',
+		'Default route (%s)' => 'Standardroute (%s)',
+		'Carries traffic: Autorate controls the limiters of this gateway' => 'Trägt Verkehr: Autorate regelt die Limiter dieses Gateways',
+		'Online without traffic: pings run, the limits return to the base' => 'Online ohne Verkehr: Pings laufen, die Limits gehen zur Basis zurück',
+		'pfSense reports the gateway down and it carries no traffic: limits at the base' => 'pfSense meldet das Gateway als down und es trägt keinen Verkehr: Limits auf der Basis',
+		'Speed test running: Autorate paused' => 'Speedtest läuft: Autorate pausiert',
+		'No Autorate process for this gateway (Autorate off for it, or the service is stopped); the limiters keep their configured bandwidth' => 'Kein Autorate-Prozess für dieses Gateway (Autorate dafür aus oder Dienst gestoppt); die Limiter behalten ihre eingestellte Bandbreite',
+		'No latency data for gateway %s right now (pings sleeping, gateway down or process starting).' => 'Gerade keine Latenzdaten für Gateway %s (Pings ruhen, Gateway down oder Prozess startet).',
+		'Its interface carries the default route; latency per interface is measured here' => 'Sein Interface trägt die Standardroute; die Latenz pro Interface wird hier gemessen',
+		'Last cut: %s from %s to %s' => 'Letzte Absenkung: %s von %s auf %s',
+		'Cuts (5 min)' => 'Absenkungen (5 min)',
+		'No limits reported by this process.' => 'Dieser Prozess meldet keine Limits.',
+		'No gateway is controlled by Autorate.' => 'Kein Gateway wird von Autorate geregelt.',
+		'Queues per gateway: %s of %s gateways controlled' => 'Queues pro Gateway: %s von %s Gateways geregelt',
+		/* end of Part G */
 	);
 	return $d;
 }

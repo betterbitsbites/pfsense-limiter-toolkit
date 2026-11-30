@@ -66,11 +66,30 @@ function scg_live_cfg() {
 		/* Queues pro Gateway: alle Limiter-Paare, je Limiter die Gateways und ob das Paar aktiv ist */
 		$c['mode'] = 'gateway';
 		$c['pipes'] = array();
-		list($c['gwactive'], $c['gwpair']) = scg_live_gw_active($set, scg_ar_status());
+		$ar = scg_ar_status();
+		list($c['gwactive'], $c['gwpair']) = scg_live_gw_active($set, $ar);
+		/*
+		 * Mehrere Gateways gleichzeitig (Issue #22): ein Autorate-Prozess je
+		 * Paar; 'gws' im Hauptstatus. Aktiv = Prozess regelt ('control').
+		 */
+		$multi = is_array($ar) && !empty($ar['multi']) && is_array($ar['gws'] ?? null);
+		$c['multi'] = $multi;
+		$c['primary'] = $multi ? ($ar['primary'] ?? null) : null;
+		$c['gwlist'] = $multi ? array_keys($ar['gws']) : array();
 		foreach (scg_gw_pairs($set) as $n => $p) {
+			$state = null;
+			$ctl = null;
+			if ($multi) {
+				list($ctl, $state) = scg_live_pair_state($p['gws'], $ar['gws']);
+			}
 			foreach (array('down', 'up') as $d) {
 				$c[$d][$p[$d]] = true;
-				$c['pipes'][$p[$d]] = array('pair' => $n, 'dir' => $d, 'gws' => $p['gws'], 'active' => $c['gwpair'] === $n);
+				$c['pipes'][$p[$d]] = array('pair' => $n, 'dir' => $d, 'gws' => $p['gws'],
+					'active' => $multi ? $state === 'control' : $c['gwpair'] === $n);
+				if ($multi) {
+					$c['pipes'][$p[$d]]['state'] = $state;
+					$c['pipes'][$p[$d]]['gw'] = $ctl;
+				}
 			}
 		}
 		$c['pipes'] = (object)$c['pipes'];
@@ -85,6 +104,40 @@ function scg_live_cfg() {
 		$c[$k] = (object)$c[$k];
 	}
 	return $c;
+}
+
+/*
+ * Zustand eines Limiter-Paars bei mehreren Autorate-Prozessen: array(Gateway
+ * des Prozesses | null, Zustand). Zustand = gwstate des Prozesses eines
+ * Gateways des Paars (control, idle, sleeping, down, paused); ohne Prozess 'off'.
+ */
+function scg_live_pair_state($pairgws, $gws) {
+	$found = null;
+	foreach ((array)$pairgws as $gw) {
+		if (!isset($gws[$gw]) || !is_array($gws[$gw])) {
+			continue;
+		}
+		$st = (string)($gws[$gw]['gwstate'] ?? '');
+		if (!in_array($st, array('control', 'idle', 'sleeping', 'down', 'paused'), true)) {
+			$st = 'off';
+		}
+		if ($found === null || $st === 'control') {
+			$found = array($gw, $st);
+		}
+	}
+	return $found ?? array(null, 'off');
+}
+
+/*
+ * Gateway fuer Graphen und Langzeitverlauf: der gewuenschte, wenn ein Prozess
+ * dafuer laeuft (bzw. ein Verlauf existiert), sonst null (= Hauptstatus).
+ */
+function scg_live_gw_param($gw) {
+	$gw = (string)$gw;
+	if ($gw === '' || !preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $gw)) {
+		return null;
+	}
+	return array_key_exists($gw, scg_gateways()) ? $gw : null;
 }
 
 /*
@@ -163,10 +216,13 @@ if ($_POST && in_array($_POST['act'] ?? '', array('killconn', 'resetif'), true))
 if (isset($_GET['longhist'])) {
 	header("Content-Type: application/json");
 	header("Cache-Control: no-store");
-	$r = scg_ar_long_series((int)($_GET['hours'] ?? 24));
+	/* Mehrere Gateways: Verlauf des gewaehlten Gateways (eigene Datei je Prozess) */
+	$gw = scg_live_gw_param($_GET['gw'] ?? '');
+	$r = scg_ar_long_series((int)($_GET['hours'] ?? 24), $gw);
 	$r['now'] = time();
-	$st = scg_ar_status();
-	$r['threshold'] = $st ? floatval($st['threshold']) : 30;
+	$r['gw'] = $gw;
+	$st = ($gw !== null ? scg_ar_status($gw) : null) ?? scg_ar_status();
+	$r['threshold'] = $st ? floatval($st['threshold'] ?? 30) : 30;
 	echo json_encode($r);
 	exit;
 }
@@ -317,6 +373,11 @@ if ($expire !== null && $expire !== 0) {
 					<option value="byte">Byte/s</option>
 				</select>
 			</label>
+			<span id="scg_gwselwrap" style="display:none">&nbsp;
+			<label title="<?=htmlspecialchars(scg_t('Several gateways are controlled at once. Choose whose latency and throughput the graphs show.'))?>"><?=scg_t('Graphs for')?>
+				<select class="form-control input-sm" id="scg_gwsel"></select>
+			</label>
+			</span>
 			<button type="button" class="btn btn-sm btn-default" id="scg_pause"><i class="fa-solid fa-pause"></i> <?=scg_t('Pause')?></button>
 			<span id="scg_status" class="text-muted"></span>
 			<small class="text-muted pull-right" style="margin-top:6px" title="pfSense-pkg-ShaperClassGen">ShaperClassGen <?=htmlspecialchars(SCG_VERSION)?></small>
@@ -394,8 +455,65 @@ events.push(function() {
 		if (!c) return;
 		FACTORS = c.factors; SHAPED = c.shaped; DOWNPIPES = c.down; UPPIPES = c.up; EW = c.ew;
 		CFG = c;
+		renderGwSel();
 		$('#scg_cfghint').html(c.lang !== LANG_AT_LOAD ? '<div class="alert alert-info" style="margin-bottom:10px">' +
 			t('The language setting changed. Reload the page to switch the texts.') + '</div>' : '');
+	}
+
+	/*
+	 * Several gateways at once (mode "gateway", one Autorate process per pair):
+	 * the graphs show one gateway, chosen per browser; '' = the gateway of the
+	 * default route (primary).
+	 */
+	var GWSEL = load('gw') || '', gwSelSig = null;
+	function gwList() { return CFG.multi && CFG.gwlist ? CFG.gwlist : []; }
+	function gwChosen() {
+		var l = gwList();
+		if (!l.length) return null;
+		if (GWSEL && l.indexOf(GWSEL) >= 0) return GWSEL;
+		return CFG.primary && l.indexOf(CFG.primary) >= 0 ? CFG.primary : l[0];
+	}
+	/* Status shown in the graphs: that of the chosen gateway, else the main status */
+	function arView(data) {
+		var a = data.autorate, g = gwChosen();
+		return a && a.multi && a.gws && g && a.gws[g] ? a.gws[g] : a;
+	}
+	/* Gateway name for panel headings (only with several gateways) */
+	function gwHead() {
+		var g = gwChosen();
+		return g ? ' <span class="label label-primary">' + esc(g) + '</span>' : '';
+	}
+	function renderGwSel() {
+		var l = gwList(), sig = JSON.stringify([l, CFG.primary || null, GWSEL]);
+		if (sig === gwSelSig) return;
+		gwSelSig = sig;
+		$('#scg_gwselwrap').toggle(l.length > 0);
+		if (!l.length) return;
+		var h = '<option value="">' + esc(t('Default route (%s)', CFG.primary || '–')) + '</option>';
+		l.forEach(function(g) { h += '<option value="' + esc(g) + '">' + esc(g) + '</option>'; });
+		$('#scg_gwsel').html(h).val(GWSEL && l.indexOf(GWSEL) >= 0 ? GWSEL : '');
+	}
+	$('#scg_gwsel').on('change', function() {
+		GWSEL = $(this).val() || '';
+		store('gw', GWSEL);
+		gwSelSig = null;
+		renderGwSel();
+		if (prev) { renderCombined(prev); renderLatency(prev); applyToggles(); }
+		longData = null;
+		fetchLong();
+	});
+	/* Labels for the state of a gateway's Autorate process */
+	var GWSTATE = {
+		control: ['label-success', 'controlling', 'Carries traffic: Autorate controls the limiters of this gateway'],
+		idle: ['label-default', 'idle', 'Online without traffic: pings run, the limits return to the base'],
+		sleeping: ['label-default', 'pings sleeping', 'The line is idle; pings resume as soon as there is traffic'],
+		down: ['label-danger', 'gateway down', 'pfSense reports the gateway down and it carries no traffic: limits at the base'],
+		paused: ['label-info', 'paused', 'Speed test running: Autorate paused'],
+		off: ['label-default', 'off', 'No Autorate process for this gateway (Autorate off for it, or the service is stopped); the limiters keep their configured bandwidth']
+	};
+	function gwStateLabel(st) {
+		var x = GWSTATE[st] || GWSTATE.off;
+		return '<span class="label ' + x[0] + '" title="' + esc(t(x[2])) + '">' + t(x[1]) + '</span>';
 	}
 
 	/* Queues by weight descending, ties in configuration order */
@@ -530,9 +648,11 @@ events.push(function() {
 
 	function arBadge(data, name) {
 		if (!data.autorate) return '';
-		var b = '';
-		$.each(data.autorate.dirs, function(d, x) {
-			if (x.pipe === name) b = ' <span class="label label-info" title="' + esc(t('Bandwidth is controlled by Autorate')) + '">Autorate</span>';
+		var b = '', list = data.autorate.multi && data.autorate.gws ? $.map(data.autorate.gws, function(v) { return [v]; }) : [data.autorate];
+		list.forEach(function(a) {
+			$.each(a.dirs || {}, function(d, x) {
+				if (x.pipe === name) b = ' <span class="label label-info" title="' + esc(t('Bandwidth is controlled by Autorate')) + '">Autorate</span>';
+			});
 		});
 		return b;
 	}
@@ -547,6 +667,8 @@ events.push(function() {
 	function gwBadge(name) {
 		var g = CFG.mode === 'gateway' && CFG.pipes ? CFG.pipes[name] : null;
 		if (!g) return '';
+		/* Several gateways at once: state of the Autorate process of this pair */
+		if (g.state !== undefined) return ' <small>' + esc(g.gws.join(', ')) + '</small> ' + gwStateLabel(g.state);
 		return ' <small>' + esc(g.gws.join(', ')) + '</small> ' + (g.active ?
 			'<span class="label label-success" title="' + esc(t('This pair carries the current default route (active gateway or active member of the gateway group)')) + '">' + t('active') + '</span>' :
 			'<span class="label label-default" title="' + esc(t('Standby: keeps its configured bandwidth until its gateway becomes active')) + '">' + t('standby') + '</span>');
@@ -663,7 +785,6 @@ events.push(function() {
 	}
 
 	/* Autorate: history from the service (last 300 s); browser history only as fallback for older services */
-	var arHist = { down: [], up: [], delay: [] };
 	function sparkPath(vals, max, w, h, close) {
 		if (!vals.length || !max) return '';
 		var step = w / Math.max(1, 299), x0 = w - (vals.length - 1) * step;
@@ -686,7 +807,12 @@ events.push(function() {
 	 * Paketverlust.
 	 */
 	function renderLatency(data) {
-		var a = data.autorate;
+		var a = arView(data);
+		if (gwChosen() && (!a || !a.hist || !a.hist.length)) {
+			$('#scg_latency').html('<div class="panel panel-default"><div class="panel-body text-muted">' +
+				t('No latency data for gateway %s right now (pings sleeping, gateway down or process starting).', esc(gwChosen())) + '</div></div>');
+			return;
+		}
 		if (!a || !a.hist) {
 			$('#scg_latency').html('<div class="panel panel-default"><div class="panel-body text-muted">' +
 				t('Latency measurement is off. Enable it on the Autorate page (it also works without Autorate control).') + '</div></div>');
@@ -752,7 +878,7 @@ events.push(function() {
 		}
 		var bd = a.bloatdir;
 		var dirTxt = bd ? (bd.up && bd.down ? t('both directions') : (bd.up ? 'Upload' : (bd.down ? 'Download' : t('direction unclear')))) : '';
-		var title = t('Latency') + ' ' + (a.paused ? '<span class="label label-info">' + t('Speed test running &ndash; Autorate paused') + '</span>' :
+		var title = t('Latency') + gwHead() + ' ' + (a.paused ? '<span class="label label-info">' + t('Speed test running &ndash; Autorate paused') + '</span>' :
 			(a.bloat ? '<span class="label label-danger">' + t('Congestion detected') + (dirTxt ? ': ' + dirTxt + (a.dirheld ? ' (' + t('held') + ')' : '') : '') + '</span>' : '<span class="label label-success">' + t('Line clear') + '</span>')) +
 			' <small>Pinger ' + esc(a.mode) + (a.pingmode === 'ts' ? ' &middot; ' + (tsUse ? t('ICMP timestamp') : t('ICMP timestamp: no reflector answers, echo in use')) : '') +
 			' &middot; ' + t('Threshold') + ' +' + a.threshold + ' ms' + (a.control ? '' : ' &middot; ' + t('measuring only, Autorate control is off')) + '</small>';
@@ -776,7 +902,7 @@ events.push(function() {
 	 */
 	var combHover = null;
 	function renderCombined(data) {
-		var a = data.autorate;
+		var a = arView(data);
 		if (!a || !a.hist || !a.hist.length) { $('#scg_combined').html(''); return; }
 		var W = 900, H = 240, L = 36, R = 40, T = 8, B = 16, N = 300;
 		var hs = a.hist, rh = a.rhist || {}, dirs = a.dirs || {};
@@ -851,7 +977,7 @@ events.push(function() {
 			'<span><i style="background:repeating-linear-gradient(90deg,#e8892b 0 4px,transparent 4px 6px)"></i>' + t('Upload limit') + '</span>' +
 			'<span class="text-muted">' + t('Throughput in % of the Autorate maximum (right axis)') + '</span></div>';
 		$('#scg_combined').html('<div class="panel panel-default" data-scg-sec="combined"><div class="panel-heading"><h2 class="panel-title">' +
-			t('Latency and throughput') + ' <span class="label label-info">' + t('test') + '</span> <small>' + t('last 5 minutes') + '</small></h2></div>' +
+			t('Latency and throughput') + gwHead() + ' <span class="label label-info">' + t('test') + '</span> <small>' + t('last 5 minutes') + '</small></h2></div>' +
 			'<div class="panel-body"><div class="scg-comb-wrap">' + svg + '<div class="scg-comb-tip" style="display:none"></div></div>' + leg + '</div></div>');
 
 		/* Tooltip: echte Werte zur Sekunde unter dem Mauszeiger, bleibt beim Neuzeichnen stehen */
@@ -893,15 +1019,17 @@ events.push(function() {
 		var h = parseInt(load('longh'), 10);
 		return LONG_HOURS.indexOf(h) >= 0 ? h : 24;
 	}
+	var longGw = null;
 	function fetchLong() {
-		$.ajax({ url: 'status_limiters_live.php', data: { longhist: 1, hours: longHours() }, dataType: 'json', cache: false })
-			.done(function(d) { longData = d; renderLong(); });
+		var req = longGw = gwChosen();
+		$.ajax({ url: 'status_limiters_live.php', data: { longhist: 1, hours: longHours(), gw: req || '' }, dataType: 'json', cache: false })
+			.done(function(d) { if (req === longGw) { longData = d; renderLong(); } });
 	}
 	function renderLong() {
 		var d = longData, hours = longHours();
 		var sel = '<select class="form-control input-sm" id="scg_longh" style="display:inline-block;width:auto;margin-left:8px">' +
 			LONG_HOURS.map(function(h) { return '<option value="' + h + '"' + (h == hours ? ' selected' : '') + '>' + h + ' h</option>'; }).join('') + '</select>';
-		var head = '<div class="panel panel-default" data-scg-sec="long"><div class="panel-heading"><h2 class="panel-title">' + t('Latency and throughput') +
+		var head = '<div class="panel panel-default" data-scg-sec="long"><div class="panel-heading"><h2 class="panel-title">' + t('Latency and throughput') + gwHead() +
 			' <span class="label label-info">' + t('test') + '</span> <small>' + t('history') + '</small>' + sel + '</h2></div><div class="panel-body">';
 		if (!d || !d.rows || !d.rows.length) {
 			$('#scg_long').html(head + '<p class="text-muted">' + t('No history yet. The Autorate service records one value per minute; the first point appears after one minute.') + '</p></div></div>');
@@ -1113,38 +1241,16 @@ events.push(function() {
 		$('#scg_iflat').html(h);
 	}
 
-	function renderAutorate(data) {
-		var a = data.autorate;
-		if (!a || !a.control || !a.dirs || !Object.keys(a.dirs).length) { $('#scg_autorate').html(''); return; }
-		var maxDelay = 0;
-		var late = a.late ? a.late[0] + a.late[1] : 0;
-		$.each(a.refl || {}, function(ip, r) { if (r.delta !== null && r.delta > maxDelay) maxDelay = r.delta; });
-		['down', 'up'].forEach(function(d) {
-			if (!a.dirs[d]) return;
-			arHist[d].push([a.dirs[d].shaper * 1000, a.dirs[d].achieved * 1000]);
-			if (arHist[d].length > 300) arHist[d].shift();
-		});
-		arHist.delay.push(Math.max(0, maxDelay));
-		if (arHist.delay.length > 300) arHist.delay.shift();
-
-		var fo = a.failover ? ' <span class="label label-warning">' + t('Failover: default route via %s', esc(a.failover.descr)) + '</span> <small>' +
-			(a.failover.profile === 'backup' ? t('backup values active') : t('control paused')) + '</small>' : '';
-		/* Queues per gateway: the active gateway is controlled, data cap = echo only, pings sleep while idle */
-		if (a.gwactive) {
-			fo += ' <span class="label label-primary" title="' + esc(t('Autorate controls the limiters of this gateway; the other pairs keep their configured bandwidth')) + '">' +
-				t('Gateway %s', esc(a.gwactive)) + '</span>';
-		}
-		if (a.gwcap) fo += ' <span class="label label-warning" title="' + esc(t('Limited data volume: echo targets only, once per second, no reflectors and no latency probes')) + '">' + t('data cap') + '</span>';
-		if (a.sleeping) fo += ' <span class="label label-default" title="' + esc(t('The line is idle; pings resume as soon as there is traffic')) + '">' + t('pings sleeping') + '</span>';
-		var h = '<div class="panel panel-default" data-scg-sec="autorate"><div class="panel-heading"><h2 class="panel-title">Autorate' + fo + ' ' +
-			' <small>' + (a.source ? t('measured at') + ' ' + esc(sourceText(a.source)) : '') +
-			(a.resets ? ' &middot; ' + t('%s&times; reapplied after filter reload', a.resets) : '') +
-			(a.discarded ? ' &middot; ' + t('%s samples discarded due to processing pause', a.discarded) : '') +
-			(late ? ' &middot; ' + t('%s late replies (counted as lost)', late) : '') + '</small></h2></div><div class="panel-body"><div class="row">';
+	/* Download/upload columns of one Autorate process; key = gateway ('' = single process) */
+	var arHistBy = {};
+	function arDirCols(a, key) {
+		var hb = arHistBy[key] = arHistBy[key] || { down: [], up: [] }, h = '';
 		['down', 'up'].forEach(function(d) {
 			var x = a.dirs[d];
 			if (!x) return;
-			var hist = arHist[d], mx = x.max * 1000;
+			hb[d].push([x.shaper * 1000, x.achieved * 1000]);
+			if (hb[d].length > 300) hb[d].shift();
+			var hist = hb[d], mx = x.max * 1000;
 			if (a.rhist && a.rhist[d] && a.rhist[d].length) {
 				/* [t, limit kbit, achieved kbit] per second, gaps (service paused) stay as gaps in time */
 				var rh = a.rhist[d], tEnd = rh[rh.length - 1][0];
@@ -1166,6 +1272,31 @@ events.push(function() {
 				'<path class="ach" d="' + sparkPath(hist.map(function(v) { return v[1]; }), mx, 300, 60, true) + '"/>' +
 				'<path class="lim" d="' + sparkPath(hist.map(function(v) { return v[0]; }), mx, 300, 60, false) + '"/></svg></div>';
 		});
+		return h;
+	}
+	var AR_LEGEND = '<div class="scg-legend"><span><i style="background:#d89b2b"></i>Limit</span><span><i style="background:#2f9e75"></i>' + t('achieved') + '</span></div>';
+
+	function renderAutorate(data) {
+		var a = data.autorate;
+		if (a && a.multi && a.gws) { renderAutorateMulti(a); return; }
+		if (!a || !a.control || !a.dirs || !Object.keys(a.dirs).length) { $('#scg_autorate').html(''); return; }
+		var late = a.late ? a.late[0] + a.late[1] : 0;
+
+		var fo = a.failover ? ' <span class="label label-warning">' + t('Failover: default route via %s', esc(a.failover.descr)) + '</span> <small>' +
+			(a.failover.profile === 'backup' ? t('backup values active') : t('control paused')) + '</small>' : '';
+		/* Queues per gateway: the active gateway is controlled, data cap = echo only, pings sleep while idle */
+		if (a.gwactive) {
+			fo += ' <span class="label label-primary" title="' + esc(t('Autorate controls the limiters of this gateway; the other pairs keep their configured bandwidth')) + '">' +
+				t('Gateway %s', esc(a.gwactive)) + '</span>';
+		}
+		if (a.gwcap) fo += ' <span class="label label-warning" title="' + esc(t('Limited data volume: echo targets only, once per second, no reflectors and no latency probes')) + '">' + t('data cap') + '</span>';
+		if (a.sleeping) fo += ' <span class="label label-default" title="' + esc(t('The line is idle; pings resume as soon as there is traffic')) + '">' + t('pings sleeping') + '</span>';
+		var h = '<div class="panel panel-default" data-scg-sec="autorate"><div class="panel-heading"><h2 class="panel-title">Autorate' + fo + ' ' +
+			' <small>' + (a.source ? t('measured at') + ' ' + esc(sourceText(a.source)) : '') +
+			(a.resets ? ' &middot; ' + t('%s&times; reapplied after filter reload', a.resets) : '') +
+			(a.discarded ? ' &middot; ' + t('%s samples discarded due to processing pause', a.discarded) : '') +
+			(late ? ' &middot; ' + t('%s late replies (counted as lost)', late) : '') + '</small></h2></div><div class="panel-body"><div class="row">';
+		h += arDirCols(a, '');
 		if (a.discarded || a.resets || late) {
 			h += '<div class="col-md-4"><small class="text-muted">' +
 				(a.resets ? t('%s&times; reapplied after filter reload', a.resets) + '<br>' : '') +
@@ -1173,8 +1304,44 @@ events.push(function() {
 				(late ? '<span title="' + esc(t('Replies that arrived after 2 s: Autorate pings %s, latency probes %s', a.late[0], a.late[1])) + '">' +
 					t('%s late replies (counted as lost)', late) + '</span>' : '') + '</small></div>';
 		}
-		h += '</div><div class="scg-legend"><span><i style="background:#d89b2b"></i>Limit</span><span><i style="background:#2f9e75"></i>' + t('achieved') + '</span></div></div></div>';
+		h += '</div>' + AR_LEGEND + '</div></div>';
 		$('#scg_autorate').html(h);
+	}
+
+	/*
+	 * Several gateways at once (Issue #22): one block per Autorate process with
+	 * its state, limits, achieved rate, latency and the cuts of the last 5 minutes.
+	 */
+	function renderAutorateMulti(a) {
+		var names = Object.keys(a.gws), nctl = 0, body = '';
+		names.forEach(function(gw) {
+			var g = a.gws[gw] || {}, st = g.gwstate || 'off';
+			if (st === 'control') nctl++;
+			var s = g.stats || {}, now = g.t || (Date.now() / 1000), cuts = 0, lastCut = null;
+			(g.cuts || []).forEach(function(c) { if (c.t >= now - 300) { cuts++; lastCut = c; } });
+			var late = g.late ? g.late[0] + g.late[1] : 0;
+			var baseLat = g.hist && g.hist.length ? g.hist[g.hist.length - 1][6] : null;
+			var hotLat = baseLat !== null && baseLat !== undefined && s.avg !== null && s.avg !== undefined && s.avg > baseLat + (g.threshold || 30);
+			var lbl = gwStateLabel(st) +
+				(gw === a.primary ? ' <span class="label label-primary" title="' + esc(t('Its interface carries the default route; latency per interface is measured here')) + '">' + t('default route') + '</span>' : '') +
+				(g.gwcap ? ' <span class="label label-warning" title="' + esc(t('Limited data volume: echo targets only, once per second, no reflectors and no latency probes')) + '">' + t('data cap') + '</span>' : '') +
+				(g.bloat ? ' <span class="label label-danger">' + t('Congestion detected') + '</span>' : '');
+			var info = [];
+			info.push(t('Latency') + ' <b' + (hotLat ? ' class="scg-hot"' : '') + '>' + (s.avg === null || s.avg === undefined ? '–' : s.avg + ' ms') + '</b>' +
+				(s.loss ? ' <span class="' + (s.loss >= 5 ? 'scg-hot' : 'text-muted') + '">' + t('Loss') + ' ' + s.loss + ' %</span>' : ''));
+			info.push('<span title="' + esc(lastCut ? t('Last cut: %s from %s to %s', lastCut.dir === 'down' ? 'Download' : 'Upload', fmtRate(lastCut.from * 1000), fmtRate(lastCut.to * 1000)) : '') + '">' +
+				t('Cuts (5 min)') + ' <b>' + cuts + '</b></span>');
+			if (g.source) info.push('<span class="text-muted">' + t('measured at') + ' ' + esc(sourceText(g.source)) + '</span>');
+			if (late) info.push('<span class="text-muted">' + t('%s late replies (counted as lost)', late) + '</span>');
+			var cols = g.dirs && Object.keys(g.dirs).length ? arDirCols(g, gw) : '<div class="col-md-8 text-muted"><small>' + t('No limits reported by this process.') + '</small></div>';
+			body += '<div class="scg-argw" style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">' +
+				'<div style="margin-bottom:4px"><b>' + esc(gw) + '</b> ' + lbl + (g.gws && g.gws.length > 1 ? ' <small class="text-muted">' + esc(g.gws.join(', ')) + '</small>' : '') +
+				' &nbsp; <small>' + info.join(' &middot; ') + '</small></div><div class="row">' + cols + '</div></div>';
+		});
+		if (!names.length) body = '<p class="text-muted" style="margin:0">' + t('No gateway is controlled by Autorate.') + '</p>';
+		$('#scg_autorate').html('<div class="panel panel-default" data-scg-sec="autorate"><div class="panel-heading"><h2 class="panel-title">Autorate ' +
+			'<small>' + t('Queues per gateway: %s of %s gateways controlled', nctl, names.length) + '</small></h2></div><div class="panel-body">' +
+			body + AR_LEGEND + '</div></div>');
 	}
 
 	/*
@@ -1361,6 +1528,7 @@ events.push(function() {
 		$.ajax({ url: 'status_limiters_live.php', data: { getstats: 1 }, dataType: 'json', cache: false })
 			.done(function(data) {
 				applyCfg(data.cfg);
+				if (gwChosen() !== longGw) { longData = null; fetchLong(); }
 				compute(data);
 				renderAll(data);
 				prev = data;
