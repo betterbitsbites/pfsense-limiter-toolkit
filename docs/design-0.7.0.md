@@ -188,11 +188,13 @@ second, same keys as today's `status()` plus:
 'gw'       => <gateway name>            // also in 'gwactive' (compat)
 'gws'      => array(<gateway names of the pair>)
 'gwpair'   => <pair number>
-'gwstate'  => 'control'   // online or carrying traffic, Autorate controls
-            | 'idle'      // online, no traffic: pings run, limits decay to base
-            | 'sleeping'  // data cap, idle: no pings
-            | 'down'      // pfSense reports the gateway down and no traffic: limits at base
+'gwstate'  => 'control'   // carries traffic (scg_ar_cap_idle false), online or not
+            | 'idle'      // online, no traffic: controller keeps running, pings continue, limits decay to base
+            | 'sleeping'  // data cap + idle: no pings
+            | 'down'      // not online and no traffic (or no IPv4 address on the interface): limits held at base
             | 'paused'    // speed test
+                          // the state is a label; the controller runs in every state
+                          // (in 'down' it only holds the limits at the base)
 'gwonline' => bool        // scg_gw_status() not down
 'bind'     => <IPv4 address the pings are sent from> | null
 'primary'  => bool        // its interface carries the default route
@@ -206,7 +208,14 @@ top-level keys keep working; latency per interface lives there), plus
 'multi'   => true
 'primary' => <gateway name> | null
 'gws'     => array(<gateway> => <full status of that process>)   // ordered by pair number
+'pid'     => <pid of the parent process>
 ```
+
+`gws` and `primary` are **overwritten** (in a process's own status they are a
+list of names and a bool). Processes without a fresh status (< 5 s) are left
+out of `gws`; if the primary's status is missing, the top level is the first
+available process and `primary` is null. Each process status also carries
+`ppid` (pid of the parent). Built by `scg_ar_multi_status($stats, $primary, $pid)`.
 
 ## Part E – service (`shaperclassgen_autorate.inc`, `shaperclassgen_autorate.php`, rc script)
 
@@ -232,11 +241,13 @@ top-level keys keep working; latency per interface lives there), plus
   (`(pid * 64) & 0xffff`) so processes never share IDs. `SCGPingerProc`
   fallback: `ping -S <address>`.
 - **Throughput:** sum of the interface counters of all gateways in `gws`.
-- **State** (`gwstate`, see above): `control` when the gateway is online
-  (`scg_gw_status`) **or** carries traffic (above the cap idle threshold,
-  `scg_ar_cap_idle` false) – a gateway marked down that still carries traffic
-  is controlled. `down` = not online and idle: limits back to base, pings
-  1/s echo only. Data cap as before (echo 1/s, sleep while idle).
+- **State** (`gwstate`, see above, `scg_ar_gw_state()`): `control` when the
+  gateway carries traffic (above the cap idle threshold, `scg_ar_cap_idle`
+  false), whether pfSense reports it online or not; `idle` when online without
+  traffic. `down` = not online and idle: limits held at base (dir state
+  `gw_down`), pings 1/s echo only. Data cap as before (echo 1/s, sleep while
+  idle). "Online" = any gateway of the pair not reported down
+  (`scg_ar_gw_online`).
 - **Latency per interface** (`latprobe`): only the child whose interface
   carries the default route (`primary`, checked every 5 s) sends probes.
 - **Reflector selection** per gateway: `select gw <name>` binds its test

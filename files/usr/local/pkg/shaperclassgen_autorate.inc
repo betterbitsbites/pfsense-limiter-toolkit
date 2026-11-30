@@ -446,6 +446,7 @@ function scg_ar_state_texts() {
 		'paused' => 'paused (speed test running)',
 		'failover' => 'paused (backup line active, no backup values)',
 		'gw_off' => 'not controlled on this gateway',
+		'gw_down' => 'gateway down, limit at base',
 	);
 	foreach ($t as $k => $v) {
 		$t[$k] = scg_t($v);
@@ -635,6 +636,232 @@ function scg_ar_status($gw = null) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Modus "gateway": ein Prozess je Gateway (Issue #22)                 */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Zustand eines Gateway-Prozesses ('gwstate', Anzeige):
+ *  paused   Speedtest laeuft
+ *  control  traegt Verkehr (auch wenn pfSense es als down meldet)
+ *  idle     online, kein Verkehr: Pings laufen, Limits gehen zur Basis
+ *  sleeping Datenvolumen, Leitung frei: keine Pings
+ *  down     nicht online und kein Verkehr, oder keine IPv4-Adresse am
+ *           Interface: Limits auf der Basis
+ * $idle = scg_ar_cap_idle der Leitung (ohne Messwerte false = Verkehr).
+ */
+function scg_ar_gw_state($paused, $addr, $online, $idle, $sleeping) {
+	if ($paused) {
+		return 'paused';
+	}
+	if ($addr === null || $addr === '' || $addr === false) {
+		return 'down';
+	}
+	if (!$idle) {
+		return 'control';
+	}
+	if (!$online) {
+		return 'down';
+	}
+	return $sleeping ? 'sleeping' : 'idle';
+}
+
+/* Online, wenn pfSense mindestens ein Gateway des Paars nicht als down meldet ($status = scg_gw_status()) */
+function scg_ar_gw_online($gws, $status) {
+	foreach ((array)$gws as $gw) {
+		if (($status[$gw] ?? 'unknown') !== 'down') {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Brauchbare IPv4-Adresse (nicht 0.0.0.0, nicht link-local) oder null */
+function scg_ar_ipv4_ok($ip) {
+	$ip = trim((string)$ip);
+	if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || $ip === '0.0.0.0' || strpos($ip, '169.254.') === 0) {
+		return null;
+	}
+	return $ip;
+}
+
+/* Erste IPv4-Adresse aus der Ausgabe von "ifconfig <if>" */
+function scg_ar_ifconfig_ipv4($lines) {
+	foreach ((array)$lines as $l) {
+		if (preg_match('/^\s*inet\s+(\d+\.\d+\.\d+\.\d+)(\s|$)/', $l, $m) && ($ip = scg_ar_ipv4_ok($m[1])) !== null) {
+			return $ip;
+		}
+	}
+	return null;
+}
+
+/* IPv4-Adresse eines echten Interfaces (Absender der Pings eines Gateways) oder null */
+function scg_ar_if_ipv4($real) {
+	if ($real === null || $real === '') {
+		return null;
+	}
+	if (function_exists('find_interface_ip')) {
+		$ip = scg_ar_ipv4_ok(@find_interface_ip($real, true));
+		if ($ip !== null) {
+			return $ip;
+		}
+	}
+	$o = array();
+	exec('/sbin/ifconfig ' . escapeshellarg($real) . ' 2>/dev/null', $o);
+	return scg_ar_ifconfig_ipv4($o);
+}
+
+/*
+ * Eintrag eines Gateway-Prozesses: array('prof' => Profil (scg_ar_gw_profiles)
+ * oder null, 'gws' => Gateways des Limiter-Paars).
+ */
+function scg_ar_gw_child_entry($a, $s, $gw) {
+	$c = scg_ar_gw_controllers($a, $s);
+	if (isset($c[$gw])) {
+		return array('prof' => $c[$gw], 'gws' => $c[$gw]['gws']);
+	}
+	$prof = scg_ar_gw_profiles($a, $s)[$gw] ?? null;
+	$gws = array((string)$gw);
+	foreach (scg_gw_pairs($s) as $p) {
+		if (in_array($gw, $p['gws'], true)) {
+			$gws = array_values($p['gws']);
+		}
+	}
+	return array('prof' => $prof, 'gws' => $gws);
+}
+
+/*
+ * Prozesse im Modus "gateway": Gateway => Eintrag (scg_ar_gw_child_entry),
+ * einer je scg_ar_gw_controllers() in Paar-Reihenfolge. Regelt keiner, soll
+ * aber gemessen werden (monitor), misst ein Prozess das Gateway $primaryGw
+ * (Standardroute) nur.
+ */
+function scg_ar_gw_children($a, $s, $primaryGw = null) {
+	$out = array();
+	foreach (scg_ar_gw_controllers($a, $s) as $gw => $p) {
+		$out[$gw] = array('prof' => $p, 'gws' => $p['gws']);
+	}
+	if (!$out && !empty($a['monitor']) && $primaryGw !== null && isset(scg_gateways()[$primaryGw])) {
+		$out[$primaryGw] = scg_ar_gw_child_entry($a, $s, $primaryGw);
+	}
+	return $out;
+}
+
+/*
+ * Primaerer Prozess: der, dessen Paar das Gateway der Standardroute enthaelt
+ * (scg_ar_gw_active: Interface der Standardroute, gefolgte Gruppe, Standard-
+ * Gateway). $children = Gateway => Eintrag. Liefert den Namen oder null.
+ */
+function scg_ar_gw_primary($children, $s, $defif, $status = null) {
+	$act = scg_ar_gw_active($s, $defif, $status);
+	if ($act === null) {
+		return null;
+	}
+	if (isset($children[$act])) {
+		return $act;
+	}
+	foreach ($children as $gw => $c) {
+		if (in_array($act, (array)($c['gws'] ?? array()), true)) {
+			return (string)$gw;
+		}
+	}
+	return null;
+}
+
+/*
+ * Gedaechtnis eines Gateway-Prozesses aus der gemeinsamen Datei (erster Start
+ * nach dem Umstieg): gelernte Basis (learned_gw) und Grundlatenzen der
+ * Leitung (refl_line['gw:<name>']) dieses Gateways. Eine alte Datei ohne
+ * Grundlatenzen je Leitung liefert keine gelernte Basis (wie SCGAutorate).
+ */
+function scg_ar_gw_mem_migrate($shared, $gw) {
+	$out = array('refl' => array(), 'tsup' => array(), 'learned_gw' => array(), 'refl_line' => array());
+	if (!is_array($shared)) {
+		return $out;
+	}
+	$line = $shared['refl_line']['gw:' . $gw] ?? null;
+	if (is_array($line)) {
+		$out['refl_line']['gw:' . $gw] = $line;
+	}
+	$lg = $shared['learned_gw'][$gw] ?? null;
+	if (isset($shared['refl_line']) && is_array($lg)) {
+		$out['learned_gw'][$gw] = $lg;
+	}
+	return $out;
+}
+
+/* Gedaechtnis lesen (hoechstens 7 Tage alt); $gw = Datei eines Gateway-Prozesses, ohne eigene Datei aus der gemeinsamen uebernommen */
+function scg_ar_mem_load($gw = null) {
+	$read = function ($f) {
+		clearstatcache(true, $f);
+		if (file_exists($f) && filemtime($f) > time() - 7 * 86400) {
+			$j = json_decode((string)@file_get_contents($f), true);
+			return is_array($j) ? $j : array();
+		}
+		return null;
+	};
+	if ($gw === null || $gw === '') {
+		return $read(SCG_AR_BASELINE) ?? array();
+	}
+	$own = scg_ar_gw_path(SCG_AR_BASELINE, $gw);
+	if (file_exists($own)) {
+		return $read($own) ?? array();
+	}
+	return scg_ar_gw_mem_migrate($read(SCG_AR_BASELINE), $gw);
+}
+
+/*
+ * Hauptstatus im Modus "gateway" (Elternprozess): Kopie des Status des
+ * primaeren Gateways (Seiten lesen die oberen Schluessel weiter, z. B. die
+ * Latenz je Interface). 'gws' und 'primary' werden ueberschrieben (im Status
+ * eines Prozesses sind sie Namensliste bzw. bool): 'gws' => Gateway =>
+ * Status jedes Prozesses ($stats in Paar-Reihenfolge, null = kein frischer
+ * Status), 'primary' => Name oder null, dazu 'multi' => true. Ohne Status des
+ * primaeren Gateways der erste vorhandene, 'primary' null.
+ */
+function scg_ar_multi_status($stats, $primary, $pid = null) {
+	$ok = array();
+	foreach ((array)$stats as $gw => $st) {
+		if (is_array($st)) {
+			$ok[(string)$gw] = $st;
+		}
+	}
+	if ($primary !== null && isset($ok[$primary])) {
+		$main = $ok[$primary];
+	} else {
+		$primary = null;
+		$main = $ok ? reset($ok) : array('t' => microtime(true), 'dirs' => array(), 'refl' => array(), 'bloat' => false,
+			'mode' => '', 'err' => '', 'control' => false, 'paused' => false, 'hist' => array(), 'rhist' => array(),
+			'iflat' => array(), 'iflat_class' => '');
+	}
+	$main['multi'] = true;
+	$main['primary'] = $primary;
+	$main['gws'] = $ok;
+	$main['gwmode'] = true;
+	if ($pid !== null) {
+		$main['pid'] = $pid;
+	}
+	return $main;
+}
+
+/* Prozess noch da? */
+function scg_ar_pid_alive($pid) {
+	$pid = (int)$pid;
+	if ($pid <= 1) {
+		return false;
+	}
+	if (function_exists('posix_kill')) {
+		return @posix_kill($pid, 0);
+	}
+	exec('/bin/kill -0 ' . $pid . ' 2>/dev/null', $o, $rc);
+	return $rc == 0;
+}
+
+/* Statusdateien der Gateway-Prozesse (alle Gateways) */
+function scg_ar_gw_status_files() {
+	return glob(preg_replace('/(\.[a-z]+)$/', '_*$1', SCG_AR_STATUS)) ?: array();
+}
+
+/* ------------------------------------------------------------------ */
 /* Pinger: Raw-ICMP-Socket, Fallback auf /sbin/ping                    */
 /* ------------------------------------------------------------------ */
 
@@ -677,12 +904,40 @@ function scg_ts_owd($ts) {
 	return array(scg_ts_diff($ts[1], $ts[0]), scg_ts_diff($ts[3], $ts[2]));
 }
 
+/*
+ * Basis der ICMP-IDs eines Prozesses: auf 64 ausgerichtet (Rest 1..31 =
+ * Interface-Proben, 32..63 = Autorate-Ziele). Mehrere Dienst-Prozesse
+ * (Modus "gateway") bekommen so nie dieselbe ID, solange sich ihre PIDs
+ * nicht um ein Vielfaches von 1024 unterscheiden.
+ */
+function scg_ar_icmp_base($pid) {
+	return ((int)$pid * 64) & 0xffff;
+}
+
+/* Zieladresse eines empfangenen IPv4-Pakets (Kopf inkl.) oder null */
+function scg_ar_ip_dst($buf) {
+	if (strlen($buf) < 20 || (ord($buf[0]) >> 4) != 4) {
+		return null;
+	}
+	return inet_ntop(substr($buf, 16, 4));
+}
+
+/*
+ * Gilt eine empfangene Antwort diesem Socket? Ungebunden alle; gebunden nur
+ * Antworten an die eigene Adresse (der Raw-Socket sieht sonst auch die
+ * Antworten der Prozesse anderer Gateways).
+ */
+function scg_ar_reply_for($buf, $bind) {
+	return $bind === null || scg_ar_ip_dst($buf) === $bind;
+}
+
 class SCGPingerSocket {
 	public $ok = false;
 	public $err = '';
 	public $mode = 'socket';
 	private $sock;
 	private $id;
+	private $bind = null;         /* Absenderadresse (Modus "gateway": Adresse des Gateway-Interfaces) oder null */
 	private $seq = 0;
 	private $pending = array();
 	private $gen = array();       /* Kanal => Generation (neue ICMP-ID) */
@@ -695,25 +950,78 @@ class SCGPingerSocket {
 	public $count = array();
 	public $sendErr = array();    /* Fehlercode (errno) => Anzahl fehlgeschlagener Sendungen */
 
-	function __construct() {
+	/*
+	 * $bind = IPv4-Adresse, von der gesendet wird (Modus "gateway": Adresse
+	 * des Gateway-Interfaces; pfSense schickt Verkehr von einer WAN-Adresse
+	 * ueber dieses WAN hinaus). null = ungebunden (Standardroute).
+	 */
+	function __construct($bind = null) {
 		if (!function_exists('socket_create')) {
 			$this->err = 'PHP-Erweiterung sockets fehlt';
 			return;
 		}
-		$this->sock = @socket_create(AF_INET, SOCK_RAW, 1);
+		$this->sock = $this->open($bind);
 		if ($this->sock === false) {
-			$this->err = 'socket_create: ' . socket_strerror(socket_last_error());
 			return;
 		}
-		socket_set_nonblock($this->sock);
+		/* ICMP-IDs je Prozess auf 64 ausgerichtet: mehrere Dienst-Prozesse teilen nie eine ID */
+		$this->id = scg_ar_icmp_base(getmypid());
+		$this->ok = true;
+	}
+
+	/* Raw-Socket oeffnen und ggf. an $bind binden; false bei Fehler ($this->err) */
+	private function open($bind) {
+		$sock = @socket_create(AF_INET, SOCK_RAW, 1);
+		if ($sock === false) {
+			$this->err = 'socket_create: ' . socket_strerror(socket_last_error());
+			return false;
+		}
+		socket_set_nonblock($sock);
 		/*
 		 * Grosser Empfangspuffer: Der Raw-Socket bekommt jede ICMP-Antwort des
 		 * Systems. Haengt der Dienst kurz (dnctl, Konfiguration lesen), liefe
 		 * ein kleiner Puffer ueber und Antworten gingen als "Verlust" verloren.
 		 */
-		@socket_set_option($this->sock, SOL_SOCKET, SO_RCVBUF, 1048576);
-		$this->id = getmypid() & 0xffff;
-		$this->ok = true;
+		@socket_set_option($sock, SOL_SOCKET, SO_RCVBUF, 1048576);
+		if ($bind !== null && !@socket_bind($sock, $bind, 0)) {
+			$this->err = 'socket_bind ' . $bind . ': ' . socket_strerror(socket_last_error($sock));
+			socket_close($sock);
+			return false;
+		}
+		$this->bind = $bind;
+		$this->tos = 0;
+		return $sock;
+	}
+
+	/* Gebundene Absenderadresse oder null */
+	function bound() {
+		return $this->bind;
+	}
+
+	/*
+	 * Absenderadresse wechseln (neuer Socket). Offene Pings werden verworfen,
+	 * nicht als Verlust gezaehlt. Liefert true bei Erfolg; bei einem Fehler
+	 * bleibt der alte Socket.
+	 */
+	function bindAddr($bind) {
+		if (!$this->ok) {
+			return false;
+		}
+		if ($bind === $this->bind) {
+			return true;
+		}
+		$old = $this->bind;
+		$sock = $this->open($bind);
+		if ($sock === false) {
+			$this->bind = $old;
+			return false;
+		}
+		@socket_close($this->sock);
+		$this->sock = $sock;
+		$this->pending = array();
+		$this->expired = array();
+		$this->err = '';
+		return true;
 	}
 
 	/* ICMP-ID je Kanal (1..n, Interface-Proben) und Generation: Rest mod 64 = 1..31 */
@@ -869,6 +1177,10 @@ class SCGPingerSocket {
 			if (strlen($buf) < $ihl + 8) {
 				continue;
 			}
+			if (!scg_ar_reply_for($buf, $this->bind)) {
+				/* Antwort an eine andere Adresse (anderes Gateway, anderer Prozess) */
+				continue;
+			}
 			$h = unpack('Ctype/Ccode/ncks/nid/nseq', substr($buf, $ihl, 8));
 			if ($h['type'] != 0 && $h['type'] != 14) {
 				continue;
@@ -937,8 +1249,14 @@ class SCGPingerProc {
 	public $err = '';
 	public $mode = 'ping';
 	private $procs = array();     /* "Kanal|ip" => array(Prozess, Pipe, Puffer, Kanal) */
+	private $bind = null;         /* Absenderadresse (ping -S) oder null */
+	private $ips = array();
+	private $iv = 200;
 
-	function __construct($ips, $interval_ms) {
+	function __construct($ips, $interval_ms, $bind = null) {
+		$this->bind = $bind;
+		$this->ips = $ips;
+		$this->iv = $interval_ms;
 		foreach ($ips as $ip) {
 			$this->spawn(0, $ip, 0, $interval_ms);
 		}
@@ -950,6 +1268,10 @@ class SCGPingerProc {
 
 	private function spawn($ch, $ip, $tos, $interval_ms) {
 		$base = array('/sbin/ping', '-n', '-i', sprintf('%.2f', max(0.05, $interval_ms / 1000)));
+		if ($this->bind !== null) {
+			$base[] = '-S';
+			$base[] = $this->bind;
+		}
 		if ($tos) {
 			$base[] = '-z';
 			$base[] = (string)$tos;
@@ -981,6 +1303,28 @@ class SCGPingerProc {
 
 	function send($ip, $ch = 0, $tos = 0) {
 		/* ping sendet selbststaendig */
+	}
+
+	function bound() {
+		return $this->bind;
+	}
+
+	/* Absenderadresse wechseln: Autorate-Pings neu starten (Kanaele 1..n startet channels() neu) */
+	function bindAddr($bind) {
+		if ($bind === $this->bind) {
+			return true;
+		}
+		$this->bind = $bind;
+		foreach ($this->procs as $k => $p) {
+			if ($p[3] == 0) {
+				@proc_terminate($p[0]);
+				unset($this->procs[$k]);
+			}
+		}
+		foreach ($this->ips as $ip) {
+			$this->spawn(0, $ip, 0, $this->iv);
+		}
+		return true;
 	}
 
 	function sendTs($ip) {
@@ -1119,6 +1463,18 @@ class SCGAutorate {
 	private $ifLast = null;
 	private $pname = null;         /* letzte Zuordnung Limiter-Nummer => Name (resolve) */
 	private $singleLearned = array();   /* gelernte Basis des Einzel-Modus bleibt im Modus "gateway" erhalten */
+	/*
+	 * Ein Prozess je Gateway (Issue #22): Zustand des Gateways (scg_ar_gw_state),
+	 * Gateways des Limiter-Paars, pfSense-Status, Absenderadresse der Pings,
+	 * Standardroute ueber dieses Gateway. holdBase = Limits auf der Basis halten
+	 * (Gateway down und ohne Verkehr).
+	 */
+	public $gwstate = null;
+	public $gwList = array();
+	public $gwonline = null;
+	public $bindAddr = null;
+	public $primary = null;
+	public $holdBase = false;
 
 	/*
 	 * $saved = Inhalt der Gedaechtnisdatei: array('refl' => ip => Grundlatenz,
@@ -1901,12 +2257,18 @@ class SCGAutorate {
 		$this->owdRecent = array();
 	}
 
-	/*
-	 * Datenvolumen: Pings schlafen nach capSleepSecs s Leerlauf (beide
-	 * Richtungen unter 2 % des Limits und unter 0,5 Mbit/s, gemessen an den
-	 * Interface-Zaehlern) und wachen sofort auf, sobald Verkehr da ist.
-	 */
-	function capUpdate($now) {
+	/* Stau-Bewertung frisch beginnen (z. B. wenn ein Gateway wieder online ist) */
+	function clearBloat() {
+		$this->window = array();
+		$this->bloat = false;
+		$this->bloatSince = null;
+		$this->idleBloatSince = null;
+		$this->lastDir = null;
+		$this->owdRecent = array();
+	}
+
+	/* Durchsatz je Richtung fuer scg_ar_cap_idle: Interface-Zaehler, sonst Limiter */
+	private function capRates() {
 		$rates = array();
 		foreach (array('down', 'up') as $d) {
 			if (isset($this->ifRate[$d])) {
@@ -1915,6 +2277,21 @@ class SCGAutorate {
 				$rates[$d] = array($this->dirs[$d]['achieved'], $this->dirs[$d]['shaper']);
 			}
 		}
+		return $rates;
+	}
+
+	/* Leitung ohne nennenswerten Verkehr (Schwelle wie beim Datenvolumen)? Ohne Messwerte: nein */
+	function lineIdle() {
+		return scg_ar_cap_idle($this->capRates());
+	}
+
+	/*
+	 * Datenvolumen: Pings schlafen nach capSleepSecs s Leerlauf (beide
+	 * Richtungen unter 2 % des Limits und unter 0,5 Mbit/s, gemessen an den
+	 * Interface-Zaehlern) und wachen sofort auf, sobald Verkehr da ist.
+	 */
+	function capUpdate($now) {
+		$rates = $this->capRates();
 		$was = $this->sleeping;
 		list($this->sleeping, $this->capIdleSince) = scg_ar_cap_sleep($this->sleeping, $this->capIdleSince, $now, $rates, $this->capSleepSecs);
 		if ($this->sleeping && !$was) {
@@ -2116,6 +2493,27 @@ class SCGAutorate {
 			return $apply;
 		}
 
+		/* Gateway down und ohne Verkehr: Limits auf der Basis halten, nicht bewerten */
+		if ($this->holdBase) {
+			foreach ($active as $d) {
+				$x = &$this->dirs[$d];
+				$x['cleanSince'] = null;
+				if (!empty($x['hold'])) {
+					$x['state'] = 'gw_off';
+					unset($x);
+					continue;
+				}
+				$x['shaper'] = max($x['min'], min($x['max'], $this->idleTarget($x)));
+				$x['state'] = 'gw_down';
+				if ($x['applied'] === null || abs($x['shaper'] - $x['applied']) > 0.005 * $x['applied']) {
+					$apply[$x['num']] = $x['shaper'];
+					$x['applied'] = $x['shaper'];
+				}
+				unset($x);
+			}
+			return $apply;
+		}
+
 		/* 3. Regeln */
 		foreach ($active as $d) {
 			if (!empty($this->dirs[$d]['hold'])) {
@@ -2246,7 +2644,10 @@ class SCGAutorate {
 			'gwmode' => $this->gwmode, 'gwactive' => $this->gw['name'] ?? null, 'gwpair' => $this->gw['pair'] ?? null,
 			'gwdescr' => $this->gw['descr'] ?? null, 'gwsince' => $this->gw['since'] ?? null, 'gwenable' => $this->gw['enable'] ?? null,
 			'gwcap' => $this->gwcap, 'sleeping' => $this->sleeping,
-			'gwlearned' => (object)$this->gwLearnedNow());
+			'gwlearned' => (object)$this->gwLearnedNow(),
+			/* Ein Prozess je Gateway (Issue #22) */
+			'gw' => $this->gw['name'] ?? null, 'gws' => $this->gwList, 'gwstate' => $this->gwstate,
+			'gwonline' => $this->gwonline, 'bind' => $this->bindAddr, 'primary' => $this->primary);
 	}
 }
 
@@ -2255,9 +2656,10 @@ class SCGAutorate {
 /* ------------------------------------------------------------------ */
 
 /* Land des WAN-Anschlusses aus dem Cloudflare-Trace (loc=XX), '' wenn unbekannt */
-function scg_ts_trace_country() {
+function scg_ts_trace_country($bind = null) {
 	$o = array();
-	exec(escapeshellarg(SCG_AR_CURL) . ' -s -m 10 ' . escapeshellarg(SCG_AR_TS_TRACE) . ' 2>/dev/null', $o);
+	$if = ($bind !== null && $bind !== '') ? ' --interface ' . escapeshellarg($bind) : '';
+	exec(escapeshellarg(SCG_AR_CURL) . ' -s -m 10' . $if . ' ' . escapeshellarg(SCG_AR_TS_TRACE) . ' 2>/dev/null', $o);
 	foreach ($o as $l) {
 		if (preg_match('/^loc=([A-Z]{2})\s*$/', $l, $m)) {
 			return $m[1];
@@ -2562,9 +2964,10 @@ function scg_ts_spawn_select($gw = null) {
 /*
  * Reflektoren auswaehlen: Land bestimmen, Liste laden, SCG_AR_TS_PROBE
  * zufaellige Kandidaten dreimal anfragen, die besten behalten.
- * Ergebnis in SCG_AR_TS_SEL; liefert es auch zurueck.
+ * Ergebnis in SCG_AR_TS_SEL (Modus "gateway": Datei je Gateway); liefert es
+ * auch zurueck. $want = Gateway (Modus "gateway"), null = das der Standardroute.
  */
-function scg_ts_select($force_list = false) {
+function scg_ts_select($force_list = false, $want = null) {
 	if (scg_ts_select_running()) {
 		return null;
 	}
@@ -2574,12 +2977,14 @@ function scg_ts_select($force_list = false) {
 	 * Nur ueber das gemessene WAN auswaehlen. Laeuft die Standardroute gerade
 	 * ueber eine Ersatzleitung (Failover), wuerden Liste und Testpings deren
 	 * Datenvolumen kosten und Reflektoren nach deren Laufzeiten gewaehlt.
-	 * Modus "gateway": Auswahl je Gateway, nur fuer das aktive Gateway ohne
-	 * Datenvolumen-Grenze und nur, wenn die Standardroute ueber sein Interface laeuft.
+	 * Modus "gateway": Auswahl je Gateway ohne Datenvolumen-Grenze; die
+	 * Testpings gehen von der Adresse des Gateways aus (unabhaengig von der
+	 * Standardroute).
 	 */
 	$def = scg_ar_default_iface();
-	$gw = null;
-	$skip = scg_ts_select_skip($cfg, $def, $gw);
+	$gw = $want;
+	$bind = null;
+	$skip = scg_ts_select_skip($cfg, $def, $gw, null, $bind);
 	if ($skip !== null) {
 		$old = scg_ts_selection($gw) ?: array('t' => 0, 'chosen' => array(), 'spare' => array(), 'tested' => 0, 'answered' => 0, 'country' => '', 'src' => '');
 		$old['err'] = $skip;
@@ -2591,15 +2996,17 @@ function scg_ts_select($force_list = false) {
 		'chosen' => array(), 'spare' => array(), 'err' => '', 'wan' => $def);
 	if ($gw !== null) {
 		$out['gw'] = $gw;
+		$out['wan'] = scg_gateways()[$gw]['real'] ?? $def;
+		$out['bind'] = $bind;
 	}
 	$country = strtoupper(trim((string)$cfg['ts_country']));
 	if ($country === '') {
-		$country = scg_ts_trace_country();
+		$country = scg_ts_trace_country($bind);
 		$out['country_auto'] = true;
 	}
 	$out['country'] = $country;
 	$cand = scg_ts_candidates($country, $force_list);
-	$pinger = new SCGPingerSocket();
+	$pinger = new SCGPingerSocket($bind);
 	if (!$cand) {
 		$out['err'] = 'list download failed';
 	} elseif (!$pinger->ok) {
@@ -2727,15 +3134,18 @@ function scg_ts_select($force_list = false) {
 
 /*
  * Darf jetzt ausgewaehlt werden? null = ja, sonst der Grund (Text fuer die
- * Auswahldatei). $gw wird im Modus "gateway" auf das aktive Gateway gesetzt.
- * Einzel-Modus: Standardroute ueber ein anderes physisches WAN = Failover.
- * Modus "gateway": kein aktives Gateway, Datenvolumen-Grenze, oder die
- * Standardroute laeuft ueber ein anderes physisches Interface.
+ * Auswahldatei). Einzel-Modus: Standardroute ueber ein anderes physisches
+ * WAN = Failover ($gw wird null). Modus "gateway": $gw = gewuenschtes Gateway
+ * (null = das der Standardroute, wird gesetzt); ausgelassen bei Datenvolumen-
+ * Grenze, wenn pfSense das Gateway als down meldet oder sein Interface keine
+ * IPv4-Adresse hat. $bind = Absenderadresse der Testpings (Adresse des Gateways).
  * VPN-Tunnel als Standardroute laufen ueber das WAN und zaehlen nicht.
  */
-function scg_ts_select_skip($cfg, $def, &$gw, $s = null) {
+function scg_ts_select_skip($cfg, $def, &$gw, $s = null, &$bind = null) {
 	$s = $s ?? scg_load_settings();
+	$want = $gw;
 	$gw = null;
+	$bind = null;
 	if (!scg_ar_gwmode($s)) {
 		$wan = scg_ar_wan($cfg);
 		if ($wan && $def !== null && $def !== $wan[1] && !scg_if_is_tunnel($def)) {
@@ -2743,16 +3153,23 @@ function scg_ts_select_skip($cfg, $def, &$gw, $s = null) {
 		}
 		return null;
 	}
-	$gw = scg_ar_gw_active($s, $def);
+	$gw = ($want !== null && $want !== '') ? (string)$want : scg_ar_gw_active($s, $def);
 	if ($gw === null) {
 		return 'no active gateway, selection skipped';
+	}
+	$g = scg_gateways()[$gw] ?? null;
+	if ($g === null) {
+		return "gateway {$gw} does not exist, selection skipped";
 	}
 	if (scg_gw_cap($s, $gw)) {
 		return "gateway {$gw} has a data cap, selection skipped";
 	}
-	$real = scg_gateways()[$gw]['real'] ?? null;
-	if ($def !== null && $real !== null && $def !== $real && !scg_if_is_tunnel($def)) {
-		return "default route via {$def} instead of {$real} ({$gw}), selection skipped";
+	if ((scg_gw_status()[$gw] ?? 'unknown') === 'down') {
+		return "gateway {$gw} is down, selection skipped";
+	}
+	$bind = scg_ar_if_ipv4($g['real']);
+	if ($bind === null) {
+		return "gateway {$gw} has no IPv4 address on {$g['real']}, selection skipped";
 	}
 	return null;
 }
@@ -2873,31 +3290,109 @@ function scg_ar_long_series($hours, $gw = null) {
 /* Hauptschleife des Dienstes                                          */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Dienst: Einzel-Modus = eine Schleife (scg_ar_loop); Modus "gateway" =
+ * Elternprozess, der je Gateway einen Prozess startet (scg_ar_run_parent).
+ */
 function scg_ar_run() {
 	$cfg = scg_ar_settings();
 	if (empty($cfg['enable']) && empty($cfg['monitor'])) {
 		return 0;
 	}
-	$saved = array();
-	if (file_exists(SCG_AR_BASELINE) && filemtime(SCG_AR_BASELINE) > time() - 7 * 86400) {
-		$saved = json_decode(@file_get_contents(SCG_AR_BASELINE), true) ?: array();
+	if (scg_ar_gwmode()) {
+		return scg_ar_run_parent($cfg);
 	}
-	/* Modus "gateway" (0.7.0): Profile je Gateway statt fester Limiter */
+	return scg_ar_loop($cfg);
+}
+
+/* Prozess eines Gateways (Modus "gateway"), gestartet vom Elternprozess $ppid */
+function scg_ar_run_gw($name, $ppid) {
+	$cfg = scg_ar_settings();
+	if ((empty($cfg['enable']) && empty($cfg['monitor'])) || !scg_ar_gwmode() || !isset(scg_gateways()[$name])) {
+		return 0;
+	}
+	return scg_ar_loop($cfg, (string)$name, (int)$ppid);
+}
+
+/* Lebt der Elternprozess noch? (ohne Elternprozess, z. B. von Hand gestartet: ja) */
+function scg_ar_parent_alive($ppid) {
+	if ((int)$ppid <= 1) {
+		return true;
+	}
+	if (function_exists('posix_getppid')) {
+		return posix_getppid() === (int)$ppid;
+	}
+	return scg_ar_pid_alive($ppid);
+}
+
+/* Signal an einen Prozess */
+function scg_ar_kill($pid, $sig = 15) {
+	if ((int)$pid <= 1) {
+		return;
+	}
+	if (function_exists('posix_kill')) {
+		@posix_kill((int)$pid, (int)$sig);
+	} else {
+		exec('/bin/kill -' . (int)$sig . ' ' . (int)$pid . ' 2>/dev/null');
+	}
+}
+
+/*
+ * Regelschleife. $gwname = null: Einzel-Modus. Sonst Prozess eines Gateways
+ * (Modus "gateway", Issue #22): Limiter-Paar und Profil dieses Gateways, eigene
+ * Status-/Gedaechtnis-/Verlaufsdateien, Pings von der Adresse des Gateways,
+ * endet, wenn der Elternprozess $ppid nicht mehr da ist.
+ */
+function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
+	$child = ($gwname !== null);
+	$gwmode = $child;
+	$saved = scg_ar_mem_load($gwname);
+	$memf = scg_ar_gw_path(SCG_AR_BASELINE, $gwname);
+	$statf = scg_ar_gw_path(SCG_AR_STATUS, $gwname);
+	$longf = scg_ar_gw_path(SCG_AR_LONG, $gwname);
 	$sset = scg_load_settings();
-	$gwmode = scg_ar_gwmode($sset);
-	$ar = new SCGAutorate($cfg, $saved, $gwmode);
+	$ar = new SCGAutorate($cfg, $saved, $child);
 	$ips = array_keys($ar->refl);
 	/* Echo-Ziele: Latenz je Interface pingt immer diese (Probe-Regeln passen auf Echo) */
 	$echo_ips = $ar->echoIps;
 	$wan = null;
 	$next_baseline = microtime(true) + 60;
-	$pinger = new SCGPingerSocket();
+	/* Prozess je Gateway: Gateway fest, Interfaces des Paars, Absenderadresse */
+	$bind = null;
+	$gw_real = array();
+	$gw_descr = array();
+	$gw_entry = null;
+	if ($child) {
+		$gw_entry = scg_ar_gw_child_entry($cfg, $sset, $gwname);
+		$gwinfo = scg_gateways();
+		list($pname) = scg_dn_names();
+		$ar->resolve($pname);
+		$ar->setGateway($gwname, $gw_entry['prof'], $gwinfo[$gwname] ?? null, microtime(true));
+		$ar->gwList = array_values($gw_entry['gws']);
+		foreach ($ar->gwList as $g) {
+			if (!empty($gwinfo[$g]['real'])) {
+				$gw_real[$g] = $gwinfo[$g]['real'];
+				$gw_descr[$g] = $gwinfo[$g]['descr'] ?? $gwinfo[$g]['real'];
+			}
+		}
+		$bind = scg_ar_if_ipv4($gw_real[$gwname] ?? '');
+		$ar->bindAddr = $bind;
+	}
+	$pinger = new SCGPingerSocket($bind);
 	if (!$pinger->ok) {
 		$err = $pinger->err;
-		$pinger = new SCGPingerProc($ips, intval($cfg['interval']));
+		$pinger = new SCGPingerProc($ips, intval($cfg['interval']), $bind);
 		$pinger->err = $err;
 	}
 	syslog(LOG_NOTICE, "ShaperClassGen Autorate gestartet (Pinger: {$pinger->mode})");
+	/* Gateway-Prozess: SIGTERM (Elternprozess beendet ihn) = eigene Limiter zuruecksetzen */
+	$stop = false;
+	if ($child && function_exists('pcntl_async_signals') && function_exists('pcntl_signal')) {
+		pcntl_async_signals(true);
+		pcntl_signal(SIGTERM, function () use (&$stop) {
+			$stop = true;
+		});
+	}
 	/* ICMP-Timestamp: braucht den Raw-Socket; feste Liste oder automatische Auswahl */
 	$ts_on = $ar->tsmode && $pinger->mode === 'socket';
 	$ts_manual = scg_ar_iplist($cfg['ts_manual'] ?? '');
@@ -2945,7 +3440,7 @@ function scg_ar_run() {
 	$next_resolve = 0;
 	$next_status = 0;
 	$last_minute = null;
-	scg_ar_long_prune();
+	scg_ar_long_prune($gwname);
 	$last_rx_end = null;
 	$stall_end = null;
 	$cfg_mtime = null;
@@ -2960,35 +3455,7 @@ function scg_ar_run() {
 	$next_rotate = 0;
 	$lat_iv = SCG_AR_LAT_MS / 1000;
 
-	/*
-	 * Modus "gateway": geregelt wird das Limiter-Paar des aktiven Gateways
-	 * (Standardroute bzw. aktives Mitglied der Standard-Gruppe) mit dessen
-	 * Profil. Erkennung alle 5 s, Wechsel nach 2 gleichen Ergebnissen (wie
-	 * beim Failover). Die anderen Paare behalten ihre konfigurierte Bandbreite.
-	 */
-	$gw_prof = array();
-	$gw_sig = null;
-	$gw_cand = null;
-	$gw_count = 0;
-	$gw_next = 0;
 	$gw_sleep_was = false;
-	/* Ping-Art fuer das aktive Gateway: mit Datenvolumen nur Echo 1/s; Reflektoren aus der Auswahldatei des Gateways */
-	$gw_ping = function () use ($ar, &$cur_iv, $interval, $ts_on, $set_ts, &$ts_used, &$ts_spare, &$ts_sel_mtime, &$ts_lossnap, &$ts_next_spawn) {
-		$ts_used = array();
-		$ts_spare = array();
-		$ts_sel_mtime = null;
-		$ts_lossnap = array();
-		$ts_next_spawn = 0;
-		if ($ts_on) {
-			$set_ts(array());
-		}
-		$cur_iv = $ar->gwcap ? max($interval, 1.0) : null;
-	};
-	$gw_switch = function ($name, $now) use ($ar, &$gw_prof, $gw_ping) {
-		$gws = scg_gateways();
-		scg_ar_restore_pipes($ar->setGateway($name, $name === null ? null : ($gw_prof[$name] ?? null), $name === null ? null : ($gws[$name] ?? null), $now));
-		$gw_ping();
-	};
 	$gw_controlled = function () use ($ar) {
 		$out = array();
 		foreach ($ar->dirs as $x) {
@@ -2998,51 +3465,48 @@ function scg_ar_run() {
 		}
 		return $out;
 	};
-	if ($gwmode) {
-		list($pname) = scg_dn_names();
-		$ar->resolve($pname);
-		$gw_prof = scg_ar_gw_profiles($cfg, $sset);
-		$gw_sig = json_encode($gw_prof);
-		$act = scg_ar_gw_active($sset, scg_ar_default_iface());
-		if ($act === null && $gw_prof) {
-			$act = array_keys($gw_prof)[0];
-		}
-		$gw_switch($act, microtime(true));
-		/* Nicht geregelte Paare auf ihre konfigurierte Bandbreite (z. B. nach einem Absturz des Dienstes) */
-		$all = array();
-		foreach ($gw_prof as $p) {
-			$all[] = $p['pipes']['down'];
-			$all[] = $p['pipes']['up'];
-		}
-		scg_ar_restore_pipes(array_values(array_diff(array_unique($all), $gw_controlled())));
-		$gw_cand = $act;
-		$gw_count = 2;
-		syslog(LOG_NOTICE, 'ShaperClassGen Autorate: queues per gateway, active gateway ' . ($act ?? '-') . ($ar->gwcap ? ' (data cap)' : ''));
+	/* Gateway-Prozess: Pruefungen alle 5 s (Status, Standardroute), Elternprozess je Sekunde */
+	$gw_next = 0;
+	$gw_parent_next = 0;
+	$gw_exit = function ($why) use ($ar, $gw_controlled, $memf, $gwname) {
+		syslog(LOG_NOTICE, "ShaperClassGen Autorate: gateway {$gwname} process ends ({$why}), its limiters are restored");
+		scg_ar_restore_pipes($gw_controlled());
+		@file_put_contents($memf, json_encode($ar->memory()));
+		return 0;
+	};
+	if ($child) {
+		/* Datenvolumen: nur Echo-Ziele, 1/s; keine Reflektoren */
+		$cur_iv = $ar->gwcap ? max($interval, 1.0) : null;
+		$what = (!$ar->control || !$gw_controlled()) ? 'measured only' : 'controlled';
+		syslog(LOG_NOTICE, sprintf('ShaperClassGen Autorate: gateway %s %s (%s)%s', $gwname, $what,
+			$bind !== null ? "pings from {$bind}" : 'no IPv4 address on ' . ($gw_real[$gwname] ?? '-') . ', no pings',
+			$ar->gwcap ? ', data cap: echo targets only, 1/s' : ''));
 	}
 
 	while (true) {
 		$now = microtime(true);
-		/* Modus "gateway": aktives Gateway bestimmen, VPN-Regeln einer gefolgten Gruppe nachziehen */
-		if ($gwmode && $now >= $gw_next) {
-			$gw_next = $now + 5;
-			if (function_exists('scg_gw_follow_refresh')) {
-				$chg = scg_gw_follow_refresh();
-				if ($chg) {
-					syslog(LOG_NOTICE, 'ShaperClassGen Autorate: rules of following VPN gateways updated: ' . implode(', ', (array)$chg));
+		if ($child) {
+			if ($stop) {
+				return $gw_exit('stopped');
+			}
+			/* Elternprozess weg (Dienst gestoppt): eigene Limiter zuruecksetzen und enden */
+			if ($now >= $gw_parent_next) {
+				$gw_parent_next = $now + (function_exists('posix_getppid') ? 1 : 5);
+				if (!scg_ar_parent_alive($ppid)) {
+					return $gw_exit('service stopped');
 				}
 			}
-			$target = scg_ar_gw_active($sset, scg_ar_default_iface());
-			if ($target === $gw_cand) {
-				$gw_count++;
-			} else {
-				$gw_cand = $target;
-				$gw_count = 1;
-			}
-			if ($gw_count >= 2 && $target !== null && $target !== ($ar->gw['name'] ?? null)) {
-				$gw_switch($target, $now);
-				syslog(LOG_NOTICE, sprintf('ShaperClassGen Autorate: active gateway now %s (%s)%s', $target, $ar->gw['real'] ?? '-',
-					$ar->gwcap ? ', data cap: echo targets only, 1/s' : ''));
-				$next_resolve = 0;
+			/* Gateway-Status von pfSense, Standardroute ueber dieses Gateway (primaer: Latenz je Interface) */
+			if ($now >= $gw_next) {
+				$gw_next = $now + 5;
+				$gst = scg_gw_status();
+				$ar->gwonline = scg_ar_gw_online($ar->gwList, $gst);
+				$prim = scg_ar_gw_primary(array($gwname => $gw_entry), $sset, scg_ar_default_iface(), $gst) === $gwname;
+				if ($prim !== $ar->primary) {
+					$ar->primary = $prim;
+					$latsig = null;
+					$next_resolve = 0;
+				}
 			}
 		}
 		/*
@@ -3051,7 +3515,7 @@ function scg_ar_run() {
 		 * Ersatzleitung. VPN-Tunnel als Standardroute zaehlen nicht (laufen
 		 * ueber das Haupt-WAN).
 		 */
-		if (!$gwmode && $now >= $fo_next && $wan) {
+		if (!$child && $now >= $fo_next && $wan) {
 			$fo_next = $now + 5;
 			$def = scg_ar_default_iface();
 			$target = ($def !== null && $def !== $wan[1] && !scg_if_is_tunnel($def)) ? $def : null;
@@ -3122,18 +3586,10 @@ function scg_ar_run() {
 					/* Modus gewechselt: Limiter zuruecksetzen, Dienst startet neu (daemon -r) */
 					syslog(LOG_NOTICE, 'ShaperClassGen Autorate: shaping mode changed, restarting');
 					scg_ar_restore_pipes($gwmode ? $gw_controlled() : array_column($ar->dirs, 'pipe'));
-					@file_put_contents(SCG_AR_BASELINE, json_encode($ar->memory()));
+					@file_put_contents($memf, json_encode($ar->memory()));
 					return 0;
 				}
-				if ($gwmode) {
-					$np = scg_ar_gw_profiles($cfg, $sset);
-					if (json_encode($np) !== $gw_sig) {
-						/* Limiter-Paare geaendert (Klassen-Generator): Profil des aktiven Gateways neu setzen */
-						$gw_prof = $np;
-						$gw_sig = json_encode($np);
-						$gw_switch($ar->gw['name'] ?? $gw_cand, $now);
-					}
-				}
+				/* Modus "gateway": geaenderte Paare/Profile startet der Elternprozess neu */
 			}
 			list($pname) = scg_dn_names();
 			$ar->resolve($pname);
@@ -3142,10 +3598,25 @@ function scg_ar_run() {
 			if ($ar->failover) {
 				$ar->source = array('kind' => 'iface', 'descr' => $ar->failover['descr'], 'real' => $ar->failover['if']);
 			}
-			if ($gwmode) {
-				/* Durchsatz am Interface des aktiven Gateways */
-				$ar->source = (($cfg['wanif'] ?? '') !== 'limiter' && !empty($ar->gw['real'])) ?
-					array('kind' => 'iface', 'descr' => $ar->gw['descr'], 'real' => $ar->gw['real']) : array('kind' => 'limiter');
+			if ($child) {
+				/* Durchsatz: Summe der Interfaces aller Gateways des Paars */
+				$ar->source = (($cfg['wanif'] ?? '') !== 'limiter' && $gw_real) ?
+					array('kind' => 'iface', 'descr' => implode(' + ', $gw_descr), 'real' => implode(' + ', $gw_real), 'reals' => array_values($gw_real)) :
+					array('kind' => 'limiter');
+				/* Adresse des Gateway-Interfaces neu lesen (DHCP, PPPoE): Pings von der neuen Adresse */
+				$na = scg_ar_if_ipv4($gw_real[$gwname] ?? '');
+				if ($na !== $bind) {
+					if ($na !== null && !$pinger->bindAddr($na)) {
+						syslog(LOG_WARNING, "ShaperClassGen Autorate: gateway {$gwname}: pings cannot be sent from {$na} ({$pinger->err})");
+						$na = null;
+					}
+					if ($na !== $bind) {
+						syslog(LOG_NOTICE, "ShaperClassGen Autorate: gateway {$gwname}: " . ($na !== null ? "pings from {$na}" :
+							'no IPv4 address on ' . ($gw_real[$gwname] ?? '-') . ', pings stop'));
+					}
+					$bind = $na;
+					$ar->bindAddr = $na;
+				}
 			}
 			/* Auswahldatei der Reflektoren: je Gateway im Modus "gateway" */
 			$tsgw = $gwmode ? ($ar->gw['name'] ?? null) : null;
@@ -3155,7 +3626,8 @@ function scg_ar_run() {
 			 * Konfigurationsaenderung und alle 5 min neue ICMP-IDs, damit ein
 			 * State, der vor der Regel entstand (ohne Queue), nicht bestehen bleibt.
 			 */
-			$cl = scg_latprobe_channels();
+			/* Modus "gateway": nur der Prozess des Gateways mit der Standardroute misst */
+			$cl = (!$child || $ar->primary) ? scg_latprobe_channels() : array();
 			$sig = json_encode($cl);
 			if ($sig !== $latsig || $cfg_changed || $now >= $next_rotate) {
 				$latch = array();
@@ -3207,7 +3679,7 @@ function scg_ar_run() {
 				 * Minute nach dem Start, und "tot" nur, wenn die Echo-Ziele in
 				 * derselben Zeit geantwortet haben. Sonst ist es die Leitung.
 				 */
-				$health = !$ar->paused && $now >= $ts_health_after;
+				$health = !$ar->paused && $now >= $ts_health_after && !($child && in_array($ar->gwstate, array('down', 'sleeping'), true));
 				$echo_ok = false;
 				foreach ($echo_ips as $eip) {
 					if (isset($ar->refl[$eip]) && $ar->refl[$eip]['last'] >= $now - 5) {
@@ -3285,9 +3757,11 @@ function scg_ar_run() {
 				if ($mwan && $selw !== null && $selw !== '' && $selw !== $mwan && !($gwmode && scg_if_is_tunnel($selw))) {
 					$need = true;
 				}
-				if ($need && $now >= $ts_next_spawn) {
-					scg_ts_spawn_select();
-					$ts_next_spawn = $now + 600;
+				/* Modus "gateway": Auswahl ueber dieses Gateway, nicht solange es down ist (eine Auswahl gleichzeitig) */
+				if ($need && $now >= $ts_next_spawn && !($child && ($bind === null || $ar->gwstate === 'down'))) {
+					$busy = scg_ts_select_running();
+					scg_ts_spawn_select($tsgw);
+					$ts_next_spawn = $now + ($busy ? 60 : 600);
 				}
 			}
 			$next_resolve = $now + 30;
@@ -3303,21 +3777,31 @@ function scg_ar_run() {
 		if ($last_rx_end !== null && $busy_end - $last_rx_end > 20e6) {
 			$stall_end = $busy_end;
 		}
-		/* Datenvolumen, Leitung im Leerlauf: keine Pings (Durchsatz kommt von den Interface-Zaehlern) */
-		foreach ($ar->sleeping ? array() : $next_ping as $ip => $t) {
+		/*
+		 * Datenvolumen, Leitung im Leerlauf: keine Pings (Durchsatz kommt von den
+		 * Interface-Zaehlern). Gateway ohne Adresse: keine Pings; Gateway down:
+		 * nur Echo-Ziele, 1/s.
+		 */
+		$gw_down = $child && ($bind === null || $ar->gwstate === 'down');
+		$no_ping = $ar->sleeping || ($child && $bind === null);
+		foreach ($no_ping ? array() : $next_ping as $ip => $t) {
 			if ($now >= $t) {
+				if ($gw_down && !in_array($ip, $echo_ips, true)) {
+					$next_ping[$ip] = max($t + 1.0, $now);
+					continue;
+				}
 				if ($ts_on && !empty($ar->refl[$ip]['ts'])) {
 					$pinger->sendTs($ip);
 				} else {
 					$pinger->send($ip);
 				}
-				$next_ping[$ip] = max($t + ($cur_iv ?? $interval), $now);
+				$next_ping[$ip] = max($t + ($gw_down ? max($cur_iv ?? $interval, 1.0) : ($cur_iv ?? $interval)), $now);
 			}
 		}
 		/* Latenz je Interface; waehrend eines Speedtests nicht (Limiter evtl. gedrosselt) */
 		$lat_wake = $next_tick;
 		/* Latenz-Proben pausieren auch im Failover (Volumen der Ersatzleitung) */
-		if (!$ar->paused && $ar->failover === null && !$ar->gwcap) {
+		if (!$ar->paused && $ar->failover === null && !$ar->gwcap && !$gw_down) {
 			foreach ($latch as $ch => &$c) {
 				if ($now >= $c['next']) {
 					$pinger->send($echo_ips[$c['i']++ % count($echo_ips)], $ch, $c['tos']);
@@ -3327,7 +3811,7 @@ function scg_ar_run() {
 			}
 			unset($c);
 		}
-		$wake = $ar->sleeping ? min($next_tick, $lat_wake) : min(min($next_ping), $next_tick, $lat_wake);
+		$wake = ($no_ping || !$next_ping) ? min($next_tick, $lat_wake) : min(min($next_ping), $next_tick, $lat_wake);
 		$wait = max(0, (int)(($wake - microtime(true)) * 1e6));
 		foreach ($pinger->receive($wait) as $res) {
 			if ($res[2] !== null && $stall_end !== null && $res[2] < $stall_end) {
@@ -3394,8 +3878,19 @@ function scg_ar_run() {
 			}
 			$ifbytes = null;
 			$mif = $ar->failover ? $ar->failover['if'] : ($wan ? $wan[1] : null);
-			if ($gwmode) {
-				$mif = ($ar->source['kind'] ?? '') === 'iface' ? $ar->source['real'] : null;
+			if ($child) {
+				/* Summe ueber die Interfaces aller Gateways des Paars */
+				$mif = null;
+				if (($ar->source['kind'] ?? '') === 'iface') {
+					$sum = null;
+					foreach ($ar->source['reals'] as $r) {
+						$st = scg_if_bytes($r);
+						if ($st !== null) {
+							$sum = array('down' => ($sum['down'] ?? 0.0) + $st['in'], 'up' => ($sum['up'] ?? 0.0) + $st['out']);
+						}
+					}
+					$ifbytes = $sum;
+				}
 			}
 			if ($mif !== null) {
 				$st = scg_if_bytes($mif);
@@ -3403,13 +3898,28 @@ function scg_ar_run() {
 					$ifbytes = array('down' => $st['in'], 'up' => $st['out']);
 				}
 			}
+			/* Gateway down und ohne Verkehr: Limits auf der Basis */
+			$ar->holdBase = $child && $ar->gwstate === 'down';
 			foreach ($ar->tick($now, $pipes, $ifbytes) as $num => $kbit) {
 				scg_ar_set_bw($num, $kbit);
 			}
 			$ar->recordRates($now);
 			if ($ar->sleeping !== $gw_sleep_was) {
 				$gw_sleep_was = $ar->sleeping;
-				syslog(LOG_NOTICE, 'ShaperClassGen Autorate: ' . ($ar->sleeping ? 'line idle, pings sleep (data cap)' : 'traffic on the line, pings resume'));
+				syslog(LOG_NOTICE, 'ShaperClassGen Autorate: ' . ($child ? "gateway {$gwname}: " : '') .
+					($ar->sleeping ? 'line idle, pings sleep (data cap)' : 'traffic on the line, pings resume'));
+			}
+			if ($child) {
+				$gst = scg_ar_gw_state($ar->paused, $bind, $ar->gwonline ?? true, $ar->lineIdle(), $ar->sleeping);
+				if ($gst !== $ar->gwstate) {
+					if ($gst === 'down') {
+						syslog(LOG_NOTICE, "ShaperClassGen Autorate: gateway {$gwname} down and without traffic, limits at base");
+					} elseif ($ar->gwstate === 'down') {
+						syslog(LOG_NOTICE, "ShaperClassGen Autorate: gateway {$gwname} " . ($ar->gwonline ? 'online again' : 'carries traffic') . ", controlled");
+						$ar->clearBloat();
+					}
+					$ar->gwstate = $gst;
+				}
 			}
 			$next_tick += $tick;
 			if ($next_tick < $now) {
@@ -3423,24 +3933,226 @@ function scg_ar_run() {
 		} elseif ($minute > $last_minute) {
 			$rec = $ar->minuteRecord($last_minute);
 			if ($rec) {
-				@file_put_contents(SCG_AR_LONG, json_encode($rec) . "\n", FILE_APPEND | LOCK_EX);
+				@file_put_contents($longf, json_encode($rec) . "\n", FILE_APPEND | LOCK_EX);
 			}
 			$last_minute = $minute;
 			if ($minute % 3600 == 0) {
-				scg_ar_long_prune();
+				scg_ar_long_prune($gwname);
 			}
 		}
 		if ($now >= $next_baseline) {
-			@file_put_contents(SCG_AR_BASELINE, json_encode($ar->memory()));
+			@file_put_contents($memf, json_encode($ar->memory()));
 			$next_baseline = $now + 60;
 		}
 		if ($now >= $next_status) {
 			$ar->late = isset($pinger->late) ? $pinger->late : array(0, 0);
 			$ar->pcount = isset($pinger->count) ? $pinger->count : array();
 			$ar->sendErr = isset($pinger->sendErr) ? $pinger->sendErr : array();
-			@file_put_contents(SCG_AR_STATUS . '.tmp', json_encode($ar->status($pinger->mode, $pinger->err)));
-			@rename(SCG_AR_STATUS . '.tmp', SCG_AR_STATUS);
+			$st = $ar->status($pinger->mode, $pinger->err);
+			if ($child) {
+				$st['ppid'] = (int)$ppid;
+			}
+			@file_put_contents($statf . '.tmp', json_encode($st));
+			@rename($statf . '.tmp', $statf);
 			$next_status = $now + 1;
 		}
 	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Modus "gateway": Elternprozess (ein Kindprozess je Gateway)         */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Startet je scg_ar_gw_children() einen Prozess "shaperclassgen_autorate.php
+ * gw <Gateway> <eigene PID>", startet beendete nach 5 s neu, gleicht die
+ * Prozesse bei Konfigurationsaenderungen ab, zieht alle 5 s die Regeln
+ * gefolgter VPN-Gateways nach und schreibt jede Sekunde den Hauptstatus
+ * (scg_ar_multi_status). Beim Beenden (SIGTERM, mit pcntl): Kinder beenden,
+ * alle Limiter-Paare zuruecksetzen. Ohne pcntl beenden sich die Kinder selbst,
+ * sobald der Elternprozess fehlt, und setzen ihre Limiter zurueck.
+ */
+function scg_ar_run_parent($cfg) {
+	$me = getmypid();
+	$stop = false;
+	if (function_exists('pcntl_async_signals') && function_exists('pcntl_signal')) {
+		pcntl_async_signals(true);
+		foreach (array(SIGTERM, SIGINT, SIGHUP) as $sig) {
+			pcntl_signal($sig, function () use (&$stop) {
+				$stop = true;
+			});
+		}
+	}
+	/* Gateway-Prozesse eines frueheren Laufs (Absturz, Neustart durch daemon) beenden */
+	foreach (scg_ar_gw_status_files() as $f) {
+		$j = json_decode((string)@file_get_contents($f), true);
+		$pid = (int)($j['pid'] ?? 0);
+		if (is_array($j) && isset($j['ppid']) && (int)$j['ppid'] !== $me && $pid > 1 && $pid !== $me &&
+		    @filemtime($f) > time() - 30 && scg_ar_pid_alive($pid)) {
+			syslog(LOG_NOTICE, "ShaperClassGen Autorate: stopping gateway process {$pid} of an earlier run");
+			scg_ar_kill($pid);
+		}
+	}
+	/* Alle Paare auf ihre konfigurierte Bandbreite; die Kinder setzen dann ihre Werte */
+	scg_ar_restore();
+	syslog(LOG_NOTICE, 'ShaperClassGen Autorate started: queues per gateway, one process per gateway');
+
+	$sset = scg_load_settings();
+	$kids = array();      /* Gateway => array('proc', 'sig', 'entry', 'dead' => Zeitpunkt oder null) */
+	$plan = array();
+	$primary = null;
+	$next5 = 0;
+	$next_status = 0;
+	$cfg_mtime = null;
+	$cfg_err = false;
+	clearstatcache(true, SCG_AR_RELOAD);
+	$sig_mtime = @filemtime(SCG_AR_RELOAD);
+	$sig_force = false;
+	$restart_mode = false;
+
+	$start = function ($gw, $e, $sig) use (&$kids, $me) {
+		$cmd = array('/usr/local/bin/php', '-f', '/usr/local/pkg/shaperclassgen_autorate.php', 'gw', (string)$gw, (string)$me);
+		$p = @proc_open($cmd, array(0 => array('file', '/dev/null', 'r'), 1 => array('file', '/dev/null', 'w'),
+			2 => array('file', '/dev/null', 'w')), $pipes);
+		$kids[$gw] = array('proc' => is_resource($p) ? $p : null, 'sig' => $sig, 'entry' => $e, 'dead' => is_resource($p) ? null : microtime(true));
+		if (!is_resource($p)) {
+			syslog(LOG_WARNING, "ShaperClassGen Autorate: process for gateway {$gw} could not be started");
+		}
+	};
+	/* Kinder beenden (alle gleichzeitig, hoechstens 3 s warten) und ihre Limiter zuruecksetzen */
+	$stopk = function ($names) use (&$kids) {
+		$pipes = array();
+		foreach ($names as $gw) {
+			if (!empty($kids[$gw]['proc'])) {
+				@proc_terminate($kids[$gw]['proc'], 15);
+			}
+		}
+		$end = microtime(true) + 3;
+		foreach ($names as $gw) {
+			$p = $kids[$gw]['proc'] ?? null;
+			while ($p && microtime(true) < $end && (proc_get_status($p)['running'] ?? false)) {
+				usleep(50000);
+			}
+			if ($p) {
+				if (proc_get_status($p)['running'] ?? false) {
+					@proc_terminate($p, 9);
+				}
+				@proc_close($p);
+			}
+			$prof = $kids[$gw]['entry']['prof'] ?? null;
+			foreach (array('down', 'up') as $d) {
+				if (!empty($prof['pipes'][$d])) {
+					$pipes[] = $prof['pipes'][$d];
+				}
+			}
+			unset($kids[$gw]);
+		}
+		scg_ar_restore_pipes(array_values(array_unique($pipes)));
+	};
+
+	while (!$stop) {
+		$now = microtime(true);
+		if ($now >= $next5) {
+			$next5 = $now + 5;
+			/* VPN-Regeln einer gefolgten Gruppe nachziehen */
+			if (function_exists('scg_gw_follow_refresh')) {
+				$chg = scg_gw_follow_refresh();
+				if ($chg) {
+					syslog(LOG_NOTICE, 'ShaperClassGen Autorate: rules of following VPN gateways updated: ' . implode(', ', (array)$chg));
+				}
+			}
+			/* Konfiguration neu einlesen, wenn config.xml sich geaendert hat oder Anwenden signalisiert */
+			global $g;
+			$cfile = (isset($g['conf_path']) ? $g['conf_path'] : '/cf/conf') . '/config.xml';
+			clearstatcache(true, $cfile);
+			clearstatcache(true, SCG_AR_RELOAD);
+			$smt = @filemtime(SCG_AR_RELOAD);
+			if ($smt !== false && $smt !== $sig_mtime) {
+				$sig_mtime = $smt;
+				$sig_force = true;
+			}
+			$mt = @filemtime($cfile);
+			$changed = $sig_force || ($mt !== false && $cfg_mtime !== null && $mt != $cfg_mtime);
+			$sig_force = false;
+			if ($changed) {
+				if (scg_cfg_reload()) {
+					$cfg_err = false;
+					$sset = scg_load_settings();
+					$cfg = scg_ar_settings();
+				} else {
+					if (!$cfg_err) {
+						syslog(LOG_WARNING, 'ShaperClassGen Autorate: configuration could not be re-read');
+					}
+					$cfg_err = true;
+					$mt = $cfg_mtime;
+					$sig_force = true;
+				}
+			}
+			if ($mt !== false && $mt !== null) {
+				$cfg_mtime = $mt;
+			}
+			if (!scg_ar_gwmode($sset) || (empty($cfg['enable']) && empty($cfg['monitor']))) {
+				/* Modus gewechselt oder Autorate aus: alles zuruecksetzen, daemon startet neu */
+				syslog(LOG_NOTICE, 'ShaperClassGen Autorate: shaping mode or settings changed, restarting');
+				$restart_mode = true;
+				break;
+			}
+			$gst = scg_gw_status();
+			$def = scg_ar_default_iface();
+			$want = scg_ar_gw_children($cfg, $sset, scg_ar_gw_active($sset, $def, $gst));
+			$sigs = array();
+			foreach ($want as $gw => $e) {
+				$sigs[$gw] = md5(json_encode(array($e, $cfg)));
+			}
+			$gone = array();
+			foreach ($kids as $gw => $k) {
+				if (!isset($want[$gw]) || $k['sig'] !== $sigs[$gw]) {
+					$gone[] = $gw;
+				}
+			}
+			if ($gone) {
+				syslog(LOG_NOTICE, 'ShaperClassGen Autorate: gateway processes stopped (configuration changed): ' . implode(', ', $gone));
+				$stopk($gone);
+			}
+			foreach ($want as $gw => $e) {
+				if (!isset($kids[$gw])) {
+					$start($gw, $e, $sigs[$gw]);
+				}
+			}
+			$plan = $want;
+			$primary = scg_ar_gw_primary($want, $sset, $def, $gst);
+		}
+		/* Beendete Kinder nach 5 s neu starten */
+		foreach (array_keys($kids) as $gw) {
+			$k = $kids[$gw];
+			if ($k['proc'] !== null) {
+				$ps = proc_get_status($k['proc']);
+				if (!($ps['running'] ?? false)) {
+					@proc_close($k['proc']);
+					$kids[$gw]['proc'] = null;
+					$kids[$gw]['dead'] = $now;
+					syslog(LOG_WARNING, sprintf('ShaperClassGen Autorate: process for gateway %s ended (exit code %d), restart in 5 s', $gw, $ps['exitcode'] ?? -1));
+				}
+			} elseif ($now >= ($k['dead'] ?? 0) + 5) {
+				$start($gw, $k['entry'], $k['sig']);
+			}
+		}
+		if ($now >= $next_status) {
+			$stats = array();
+			foreach (array_keys($plan) as $gw) {
+				$stats[$gw] = isset($kids[$gw]) ? scg_ar_status($gw) : null;
+			}
+			$main = scg_ar_multi_status($stats, $primary, $me);
+			@file_put_contents(SCG_AR_STATUS . '.tmp', json_encode($main));
+			@rename(SCG_AR_STATUS . '.tmp', SCG_AR_STATUS);
+			$next_status = $now + 1;
+		}
+		usleep(250000);
+	}
+	$stopk(array_keys($kids));
+	scg_ar_restore();
+	if (!$restart_mode) {
+		syslog(LOG_NOTICE, 'ShaperClassGen Autorate stopped, limiters restored');
+	}
+	return 0;
 }

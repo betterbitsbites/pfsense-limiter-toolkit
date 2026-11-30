@@ -147,12 +147,29 @@ $p1 = scg_ts_sel_path('GW_WAN');
 $p2 = scg_ts_sel_path('GW LTE/x');
 check($p1 !== SCG_AR_TS_SEL && str_ends_with($p1, '/scg_ts_reflectors_GW_WAN.json') && str_ends_with($p2, '/scg_ts_reflectors_GW_LTE_x.json')
 	&& scg_ts_sel_path(null) === SCG_AR_TS_SEL, 'selection file per gateway, name sanitized');
-$gw = 'x';
-check(scg_ts_select_skip($cfg, 'igb0', $gw, $s) === null && $gw === 'GW_WAN', 'selection for the active gateway without cap');
+/* Issue #22: selection per gateway, bound to its address, independent of the default route */
+$GLOBALS['FAKE_IFADDR'] = array('igb0' => '192.0.2.10', 'igb1.20' => '198.51.100.10');
+$gw = null;
+check(scg_ts_select_skip($cfg, 'igb0', $gw, $s, $bind) === null && $gw === 'GW_WAN' && $bind === '192.0.2.10',
+	'no gateway given: the one of the default route, pings from its address');
+$gw = null;
 check(strpos((string)scg_ts_select_skip($cfg, 'igb1.20', $gw, $s), 'data cap') !== false && $gw === 'GW_LTE', 'no selection on a gateway with data cap');
-check(strpos((string)scg_ts_select_skip($cfg, 'igb1.30', $gw, $s), 'instead of igb0') !== false, 'no selection while the default route uses another interface');
+$gw = 'GW_WAN';
+check(scg_ts_select_skip($cfg, 'igb1.30', $gw, $s, $bind) === null && $gw === 'GW_WAN' && $bind === '192.0.2.10',
+	'gateway given: selection even while the default route uses another interface');
+$GLOBALS['FAKE_GWSTATUS']['GW_WAN'] = 'down';
+$gw = 'GW_WAN';
+check(strpos((string)scg_ts_select_skip($cfg, 'igb0', $gw, $s, $bind), 'is down') !== false && $bind === null, 'no selection while the gateway is down');
+$GLOBALS['FAKE_GWSTATUS']['GW_WAN'] = 'online';
+unset($GLOBALS['FAKE_IFADDR']['igb0']);
+$gw = 'GW_WAN';
+check(strpos((string)scg_ts_select_skip($cfg, 'igb0', $gw, $s, $bind), 'no IPv4 address') !== false, 'no selection without an address on the interface');
+$gw = 'GW_NONE';
+check(strpos((string)scg_ts_select_skip($cfg, 'igb0', $gw, $s), 'does not exist') !== false, 'unknown gateway rejected');
+unset($GLOBALS['FAKE_IFADDR']);
 $single = $s;
 $single['mode'] = 'single';
+$gw = 'x';
 check(scg_ts_select_skip($cfg, 'igb0', $gw, $single) === null && $gw === null, 'single mode: common selection file');
 @unlink($p1);
 file_put_contents($p1, json_encode(array('t' => 1, 'chosen' => array(array('ip' => '203.0.113.5', 'rtt' => 9, 'descr' => '', 'city' => '')), 'spare' => array())));

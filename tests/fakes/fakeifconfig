@@ -1,0 +1,4 @@
+#!/bin/sh
+# ifconfig <if>: address lines from FAKE_IFCONFIG (empty = interface without IPv4)
+[ -n "$FAKE_IFCONFIG" ] && printf "%s\n" "$FAKE_IFCONFIG"
+exit 0
