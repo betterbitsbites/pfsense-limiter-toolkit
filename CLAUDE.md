@@ -150,7 +150,10 @@ History of changes: `CHANGELOG.md`.
   traffic from the firewall's own WAN address sends it out of that WAN),
   replies filtered by destination, ICMP id base `(pid*64)&0xffff`,
   `gwstate` control (carries traffic) / idle / sleeping / down / paused;
-  latency probes only in the primary child (default route). Children exit
+  latency probes in every child through its own queues (issue #24): the
+  primary child (default route) probes all interfaces, the others only
+  interfaces with traffic through their queues in the last 5 min
+  (`scg_ar_lat_activity`, `dnctl queue show` every 10 s). Children exit
   and restore their limiters when the parent is gone.
 - **Processing pauses (issue #16):** the loop times its sections
   (`gwstatus`, `route`, `resolve`, `dnctl`, `setbw`, `tick`, `files`,

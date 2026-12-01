@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.4) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.5) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -274,6 +274,13 @@ Measure latency per interface* enabled and applied:
   reference row (same targets, no queue): average and P95 of the last 10 s,
   *queue delay* = interface latency minus WAN reference (red above 25 ms),
   and a 2-minute sparkline.
+- With *Queues per gateway* every gateway has its own probe rules (its own
+  queues `U<n>_/D<n>_<tag>_<class>`), and every gateway's Autorate process
+  pings from its own address, through its own queues, against its own
+  reference. Limiter Live shows one section per gateway: the gateway with the
+  default route lists all interfaces, the others only interfaces with traffic
+  through their queues in the last 5 minutes (and only those are pinged
+  there). Gateways with *Limited data volume* are not probed.
 
 ## Speedtest
 

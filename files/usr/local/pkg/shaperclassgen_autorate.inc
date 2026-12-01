@@ -29,6 +29,8 @@ define('SCG_AR_LONG_HOURS', 48);
 define('SCG_ST_SQUEEZE', '/var/run/scg_speedtest_squeeze.json');
 define('SCG_ST_SQUEEZE_KBIT', 8);   /* Speedtest: Regelung pausiert bis Zeitstempel */
 define('SCG_AR_LAT_MS', 200);       /* Latenz je Interface: ms zwischen zwei Pings eines Interfaces (5/s) */
+define('SCG_AR_LAT_ACT_S', 300);    /* s: Interface gilt als Nutzer eines Gateways, solange es so lange zuletzt Verkehr durch dessen Queues hatte (Issue #24) */
+define('SCG_AR_LAT_ACT_BPS', 15000); /* Byte/s durch die Queues eines Interfaces, ab denen es als aktiv gilt (Proben selbst ~1 KB/s) */
 define('SCG_AR_LAT_ROTATE', 300);   /* s: neue ICMP-ID je Interface, damit ein alter State ohne Queue nicht bleibt */
 /* ICMP-Timestamp-Reflektoren (Liste: github.com/tievolu/timestamp-reflectors, wird nicht mitgeliefert) */
 define('SCG_AR_TS_URL', 'https://raw.githubusercontent.com/tievolu/timestamp-reflectors/main/reflectors.csv');
@@ -832,6 +834,76 @@ function scg_ar_mem_load($gw = null) {
  * Status), 'primary' => Name oder null, dazu 'multi' => true. Ohne Status des
  * primaeren Gateways der erste vorhandene, 'primary' null.
  */
+/*
+ * Latenz je Interface, Modus "gateway" (Issue #24): Bytes je Interface-Kuerzel
+ * durch die Queues der Limiter $nums (aus "dnctl queue show"; $qname =
+ * scg_dn_names()[1], Nummer => Name/Limiter).
+ */
+function scg_ar_queue_tag_bytes($lines, $qname, $nums) {
+	$out = array();
+	foreach (scg_dn_parse_queues($lines) as $qn => $q) {
+		$info = $qname[$qn] ?? null;
+		if (!$info || !in_array((int)($info['pipe'] ?? -1), $nums, true)) {
+			continue;
+		}
+		if (preg_match('/^[DU]\d*_([A-Za-z0-9]+)_q/', (string)$info['name'], $m)) {
+			$out[$m[1]] = ($out[$m[1]] ?? 0) + $q['bytes'];
+		}
+	}
+	return $out;
+}
+
+/*
+ * Aktive Interfaces eines Gateways nachfuehren: $act = Kuerzel => zuletzt aktiv,
+ * $last = array(Zeit, Bytes je Kuerzel). Aktiv = mehr als SCG_AR_LAT_ACT_BPS
+ * im Mittel seit der letzten Abfrage. Liefert true, wenn sich die Menge der
+ * aktiven Interfaces (letzte SCG_AR_LAT_ACT_S Sekunden) geaendert hat.
+ */
+function scg_ar_lat_activity(&$act, &$last, $bytes, $now) {
+	/* $act enthaelt nach jedem Aufruf nur noch aktive Interfaces: das ist der Stand vorher */
+	$before = array_keys($act);
+	if ($last !== null && $now > $last[0]) {
+		$dt = $now - $last[0];
+		foreach ($bytes as $tag => $b) {
+			$prev = $last[1][$tag] ?? null;
+			if ($prev !== null && $b >= $prev && ($b - $prev) / $dt >= SCG_AR_LAT_ACT_BPS) {
+				$act[$tag] = $now;
+			}
+		}
+	}
+	$last = array($now, $bytes);
+	foreach ($act as $tag => $t) {
+		if ($t < $now - SCG_AR_LAT_ACT_S) {
+			unset($act[$tag]);
+		}
+	}
+	$after = array_keys($act);
+	sort($before);
+	sort($after);
+	return $before !== $after;
+}
+
+/*
+ * Messkanaele eines Gateway-Prozesses: nur Kanaele mit Probe-Regel auf diesem
+ * Gateway; ohne Standardroute nur Interfaces, die das Gateway gerade nutzen.
+ */
+function scg_ar_lat_channels_for($all, $gw, $primary, $act) {
+	$out = array();
+	foreach ($all as $c) {
+		if ($gw !== null && $c['gws'] && !in_array($gw, $c['gws'], true)) {
+			continue;
+		}
+		if ($gw !== null && !$primary && !isset($act[$c['tag']])) {
+			continue;
+		}
+		if ($gw !== null) {
+			$c['gw'] = $gw;
+		}
+		$out[] = $c;
+	}
+	return $out;
+}
+
 function scg_ar_multi_status($stats, $primary, $pid = null) {
 	$ok = array();
 	foreach ((array)$stats as $gw => $st) {
@@ -3554,6 +3626,10 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 	/* Latenz je Interface: Kanal (1..n) => array('tag', 'tos', 'next', 'i') */
 	$latch = array();
 	$latsig = null;
+	$lat_act = array();   /* Modus "gateway": Kuerzel => zuletzt Verkehr durch die Queues dieses Gateways */
+	$lat_qlast = null;
+	$lat_mine = 0;        /* Probe-Kanaele mit Regel auf diesem Gateway */
+	$next_qact = 0;
 	$next_rotate = 0;
 	$lat_iv = SCG_AR_LAT_MS / 1000;
 
@@ -3614,6 +3690,24 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 					$latsig = null;
 					$next_resolve = 0;
 				}
+			}
+			/* Latenz je Interface ohne Standardroute: welche Interfaces nutzen dieses Gateway? (alle 10 s) */
+			if ($lat_mine && !$ar->primary && !$ar->gwcap && $now >= $next_qact) {
+				$next_qact = $now + 10;
+				$t0 = hrtime(true);
+				$nums = array();
+				foreach ($ar->dirs as $x) {
+					if ($x['num'] !== null) {
+						$nums[] = (int)$x['num'];
+					}
+				}
+				$o = array();
+				exec('/sbin/dnctl queue show 2>/dev/null', $o);
+				list(, $qnm) = scg_dn_names(true);
+				if (scg_ar_lat_activity($lat_act, $lat_qlast, scg_ar_queue_tag_bytes($o, $qnm, $nums), $now)) {
+					$next_resolve = 0;
+				}
+				$pt('queues', $t0);
 			}
 		}
 		/*
@@ -3739,8 +3833,14 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			 * Konfigurationsaenderung und alle 5 min neue ICMP-IDs, damit ein
 			 * State, der vor der Regel entstand (ohne Queue), nicht bestehen bleibt.
 			 */
-			/* Modus "gateway": nur der Prozess des Gateways mit der Standardroute misst */
-			$cl = (!$child || $ar->primary) ? scg_latprobe_channels() : array();
+			/*
+			 * Modus "gateway" (Issue #24): jeder Gateway-Prozess misst ueber seine
+			 * eigenen Queues; der mit der Standardroute alle Interfaces, die anderen
+			 * nur Interfaces mit Verkehr durch ihre Queues (scg_ar_lat_activity).
+			 */
+			$lat_all = scg_latprobe_channels();
+			$cl = $child ? scg_ar_lat_channels_for($lat_all, $gwname, (bool)$ar->primary, $lat_act) : $lat_all;
+			$lat_mine = $child ? count(scg_ar_lat_channels_for($lat_all, $gwname, true, array())) : 0;
 			$sig = json_encode($cl);
 			if ($sig !== $latsig || $cfg_changed || $now >= $next_rotate) {
 				$latch = array();

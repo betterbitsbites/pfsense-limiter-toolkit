@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.5
+- Latency per interface per gateway (issue #24), mode "Queues per gateway":
+  every gateway's Autorate process sends the probes from its own address,
+  through its own queues, against its own reference (before, only the
+  gateway with the default route measured, so interfaces leaving through
+  another gateway were measured through the wrong queues). The gateway with
+  the default route measures all interfaces; the others only interfaces with
+  traffic through their queues in the last 5 minutes (`dnctl queue show`
+  every 10 s, more than 15 KB/s). Limiter Live shows one section per gateway
+  with its own reference row.
+
 ## 0.7.4
 - Limiter names and numbers (pfSense `read_dummynet_config`) are cached in
   `/var/run/scg_dn_names.json` until `config.xml` or the loaded limiter rules

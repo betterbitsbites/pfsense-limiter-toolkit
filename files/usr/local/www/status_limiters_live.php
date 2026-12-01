@@ -1155,12 +1155,28 @@ events.push(function() {
 	var IFLAT_HOT = 25;
 	function renderIfLat(data) {
 		var a = data.autorate;
-		if (!a || !a.iflat || !a.iflat.length) {
+		/*
+		 * Abschnitte: ein Prozess (ein Abschnitt) oder Modus "gateway" (Issue #24):
+		 * je Gateway-Prozess mit Messwerten ein Abschnitt, das Gateway mit der
+		 * Standardroute zuerst.
+		 */
+		var secs = [];
+		if (a && a.multi && a.gws) {
+			Object.keys(a.gws).sort(function(x, y) {
+				return (x === a.primary ? -1 : (y === a.primary ? 1 : x.localeCompare(y)));
+			}).forEach(function(g) {
+				var st = a.gws[g];
+				if (st && st.iflat && st.iflat.length) secs.push({ gw: g, st: st, primary: g === a.primary });
+			});
+		} else if (a && a.iflat && a.iflat.length) {
+			secs.push({ gw: null, st: a, primary: true });
+		}
+		if (!secs.length) {
 			$('#scg_iflat').html(a && CFG.latprobe ? '<div class="panel panel-default"><div class="panel-body text-muted">' +
 				t('Latency per interface: no probe rules are active yet. Click "Generate / Update" in the Class Generator.') + '</div></div>' : '');
 			return;
 		}
-		var cls = a.iflat_class || '';
+		var cls = secs[0].st.iflat_class || '';
 		/* Gewicht der gemessenen Queue aus den laufenden Queues, sonst erwartetes Gewicht */
 		var wq = {};
 		data.pipes.forEach(function(p) {
@@ -1169,26 +1185,33 @@ events.push(function() {
 				if (m && (m.dir === 'D' || wq[m.tag + '|' + m.cls] === undefined)) wq[m.tag + '|' + m.cls] = q.weight;
 			});
 		});
-		var N = 120, now = 0;
-		var wanHist = (a.hist || []).slice(-N).map(function(r) { return [r[0], r[2]]; });
-		if (wanHist.length) now = wanHist[wanHist.length - 1][0];
-		var ws = a.stats || {};
-		/* ICMP timestamp: the probes ping the echo targets, so the reference row shows those */
-		var rs = a.refstats || ws;
-		var rows = [{ ref: true, name: 'WAN', sub: t('reference, no queue'), weight: null, avg: rs.avg, p95: rs.p95, loss: rs.loss, hist: wanHist }];
-		var list = a.iflat.map(function(c) {
-			var st = c.stats || {};
-			c.hist.forEach(function(r) { if (r[0] > now) now = r[0]; });
-			var cc = c['class'] || cls;
-			var w = wq[c.tag + '|' + cc] !== undefined ? wq[c.tag + '|' + cc] : (EW[c.tag] ? EW[c.tag][cc] : undefined);
-			return { ref: false, tag: c.tag, name: CFG.ifdescr[c.tag] || c.tag, sub: esc(c.tag) + ' &middot; DSCP ' + c.tos + (c.gw ? ' &middot; ' + esc(c.gw) : ''), weight: w === undefined ? null : w,
-				avg: st.avg, p95: st.p95, loss: st.loss, n: st.n, refAvg: c.ref ? c.ref.avg : ws.avg, hist: c.hist.map(function(r) { return [r[0], r[1]]; }) };
+		var N = 120, now = 0, rows = [];
+		secs.forEach(function(sec) {
+			var st = sec.st;
+			if (sec.gw !== null) {
+				rows.push({ head: true, gw: sec.gw, primary: sec.primary });
+			}
+			var wanHist = (st.hist || []).slice(-N).map(function(r) { return [r[0], r[2]]; });
+			if (wanHist.length && wanHist[wanHist.length - 1][0] > now) now = wanHist[wanHist.length - 1][0];
+			var ws = st.stats || {};
+			/* ICMP timestamp: the probes ping the echo targets, so the reference row shows those */
+			var rs = st.refstats || ws;
+			rows.push({ ref: true, name: sec.gw !== null ? sec.gw : 'WAN', sub: t('reference, no queue'), weight: null, avg: rs.avg, p95: rs.p95, loss: rs.loss, hist: wanHist });
+			var list = st.iflat.map(function(c) {
+				var cs = c.stats || {};
+				c.hist.forEach(function(r) { if (r[0] > now) now = r[0]; });
+				var cc = c['class'] || cls;
+				var w = wq[c.tag + '|' + cc] !== undefined ? wq[c.tag + '|' + cc] : (EW[c.tag] ? EW[c.tag][cc] : undefined);
+				return { ref: false, tag: c.tag, name: CFG.ifdescr[c.tag] || c.tag, sub: esc(c.tag) + ' &middot; DSCP ' + c.tos, weight: w === undefined ? null : w,
+					avg: cs.avg, p95: cs.p95, loss: cs.loss, n: cs.n, refAvg: c.ref ? c.ref.avg : ws.avg, hist: c.hist.map(function(r) { return [r[0], r[1]]; }) };
+			});
+			list.sort(function(x, y) { return ((y.weight || 0) - (x.weight || 0)) || x.name.localeCompare(y.name); });
+			rows = rows.concat(list);
 		});
-		list.sort(function(x, y) { return ((y.weight || 0) - (x.weight || 0)) || x.name.localeCompare(y.name); });
-		rows = rows.concat(list);
 		/* Gemeinsame Skala fuer Balken und Verlaeufe, damit die Zeilen vergleichbar sind */
 		var smax = 0, hmax = 0;
 		rows.forEach(function(r) {
+			if (r.head) return;
 			if (r.p95 !== null && r.p95 !== undefined && r.p95 > smax) smax = r.p95;
 			if (r.avg !== null && r.avg !== undefined && r.avg > smax) smax = r.avg;
 			r.hist.forEach(function(h) { if (h[1] !== null && h[1] > hmax) hmax = h[1]; });
@@ -1213,6 +1236,11 @@ events.push(function() {
 			'<th class="scg-num">' + t('Avg ms') + '</th><th class="scg-num">P95 ms</th><th class="scg-num">' + t('Queue delay') + '</th>' +
 			'<th>' + t('Last 2 min') + '</th></tr></thead><tbody>';
 		rows.forEach(function(r) {
+			if (r.head) {
+				h += '<tr class="scg-group"><td colspan="7">' + esc(r.gw) + ' <small class="text-muted">' +
+					(r.primary ? t('default route: all interfaces') : t('only interfaces with traffic through this gateway in the last 5 min')) + '</small></td></tr>';
+				return;
+			}
 			var pa = r.avg === null || r.avg === undefined ? 0 : Math.min(100, r.avg / smax * 100);
 			var pp = r.p95 === null || r.p95 === undefined ? 0 : Math.min(100, r.p95 / smax * 100);
 			var qd = '–', hot = false;
@@ -1237,6 +1265,7 @@ events.push(function() {
 		});
 		h += '</tbody></table><p class="help-block" style="margin:6px 0 0">' +
 			t('Queue delay = latency of the interface minus the WAN reference (same targets, no queue). Under load, interfaces with a higher weight should show a smaller queue delay. Red above %s ms.', IFLAT_HOT) +
+			(secs.length > 1 || secs[0].gw !== null ? ' ' + t('Each gateway measures through its own queues and against its own reference.') : '') +
 			(a.paused ? ' <b>' + t('Paused during the speed test.') + '</b>' : '') + '</p></div></div>';
 		$('#scg_iflat').html(h);
 	}

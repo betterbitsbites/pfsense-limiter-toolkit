@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.4)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.5)
 
 [English](README.md) · Deutsch
 
@@ -156,6 +156,13 @@ passiert nie einen Limiter, sie zeigt also nur die Leitung. Mit
   eine WAN-Referenzzeile (gleiche Ziele, ohne Queue): Mittel und P95 der
   letzten 10 s, *Wartezeit Queue* = Interface-Latenz minus WAN-Referenz (rot
   ab 25 ms) und ein Verlauf der letzten 2 Minuten.
+- Mit *Queues per gateway* hat jedes Gateway eigene Probe-Regeln (eigene
+  Queues `U<n>_/D<n>_<Kürzel>_<Klasse>`), und der Autorate-Prozess jedes
+  Gateways pingt von dessen Adresse, durch dessen Queues, gegen dessen
+  Referenz. Limiter Live zeigt je Gateway einen Abschnitt: das Gateway mit
+  der Standardroute alle Interfaces, die anderen nur Interfaces mit Verkehr
+  durch ihre Queues in den letzten 5 Minuten (nur diese werden dort
+  gepingt). Gateways mit *Begrenztes Datenvolumen* werden nicht gemessen.
 
 ## Autorate
 
