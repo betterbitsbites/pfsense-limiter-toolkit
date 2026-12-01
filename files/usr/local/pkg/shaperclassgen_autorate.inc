@@ -1446,7 +1446,7 @@ class SCGAutorate {
 	private $lineBase = array();
 	private $lineLegacy = false;    /* Gedaechtnisdatei ohne Grundlatenzen je Leitung */
 	public $discarded = 0;        /* wegen Verarbeitungspause verworfene Proben */
-	public $stalls = array('n' => 0, 'max' => 0.0, 'why' => array());  /* Pausen > 20 ms: Anzahl, laengste (ms), groesster Anteil je Abschnitt (Issue #16) */
+	public $stalls = array('n' => 0, 'max' => 0.0, 'why' => array(), 'maxby' => array());  /* Pausen > 20 ms: Anzahl, laengste (ms), groesster Anteil je Abschnitt (Issue #16) */
 	public $source = array('kind' => 'limiter');   /* woher "erreicht" kommt */
 
 	public $learnHold = 10.0;     /* s ohne Stau unter Last, bevor die gelernte Basis steigt */
@@ -3540,6 +3540,10 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 	$stall_end = null;
 	/* Zeit je Abschnitt seit dem letzten Empfang (ns), um Verarbeitungspausen zuzuordnen */
 	$phase = array();
+	$dn_pname = null;     /* Limiter-Namen, zuletzt gelesen um $dn_at */
+	$dn_at = 0;
+	$dn_cache = null;     /* letzte Ausgabe von dnctl sched/pipe show, gelesen um $dn_read */
+	$dn_read = 0;
 	$pt = function ($k, $t0) use (&$phase) {
 		$phase[$k] = ($phase[$k] ?? 0) + (hrtime(true) - $t0);
 	};
@@ -3697,8 +3701,12 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 				}
 				/* Modus "gateway": geaenderte Paare/Profile startet der Elternprozess neu */
 			}
-			list($pname) = scg_dn_names();
-			$ar->resolve($pname);
+			/* Limiter-Namen (read_dummynet_config, teuer) nur bei Aenderungen, sonst alle 5 min (Issue #16) */
+			if ($dn_pname === null || $cfg_changed || $now - $dn_at >= 300) {
+				list($dn_pname) = scg_dn_names();
+				$dn_at = $now;
+			}
+			$ar->resolve($dn_pname);
 			$wan = scg_ar_wan($cfg);
 			$ar->source = $wan ? array('kind' => 'iface', 'descr' => $wan[2], 'real' => $wan[1]) : array('kind' => 'limiter');
 			if ($ar->failover) {
@@ -3899,9 +3907,22 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			if ($why === null || current($phase) < $gap / 2) {
 				$why = 'other';
 			}
+			$gms = round($gap / 1e6, 1);
 			$ar->stalls['n']++;
-			$ar->stalls['max'] = max($ar->stalls['max'], round($gap / 1e6, 1));
+			$ar->stalls['max'] = max($ar->stalls['max'], $gms);
 			$ar->stalls['why'][$why] = ($ar->stalls['why'][$why] ?? 0) + 1;
+			$ar->stalls['maxby'][$why] = max($ar->stalls['maxby'][$why] ?? 0, $gms);
+			/* Lange Pausen (> 1 s): Regelung stand still, im Systemlog festhalten */
+			if ($gap > 1e9) {
+				$parts = array();
+				foreach ($phase as $k => $v) {
+					if ($v >= 1e6) {
+						$parts[] = $k . ' ' . round($v / 1e6) . ' ms';
+					}
+				}
+				syslog(LOG_NOTICE, sprintf('ShaperClassGen Autorate: %sprocessing pause of %.1f s (%s)',
+					$child ? "gateway {$gwname}: " : '', $gap / 1e9, $parts ? implode(', ', $parts) : 'no measured section, process got no CPU time'));
+			}
 		}
 		/*
 		 * Datenvolumen, Leitung im Leerlauf: keine Pings (Durchsatz kommt von den
@@ -3985,13 +4006,26 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 					scg_st_unsqueeze();
 				}
 			}
+			/*
+			 * Limiter auslesen (Issue #16): dnctl wartet unter Last oft auf den
+			 * Kernel. Kommt der Durchsatz von den Interface-Zaehlern, werden die
+			 * Limiter nur noch alle 2 s gelesen (Bandbreite: zurueckgesetzt?);
+			 * dazwischen gelten die zuletzt gelesenen Werte plus eigene Aenderungen.
+			 */
 			$t0 = hrtime(true);
-			$out = array();
-			exec('/sbin/dnctl sched show 2>/dev/null', $out);
-			$sched = scg_dn_parse_pipes($out);
-			$out = array();
-			exec('/sbin/dnctl pipe show 2>/dev/null', $out);
-			$pipe = scg_dn_parse_pipes($out);
+			$dn_every = (($ar->source['kind'] ?? '') === 'iface') ? 2.0 : 0.0;
+			if ($dn_cache === null || $now - $dn_read >= $dn_every - 0.05) {
+				$out = array();
+				exec('/sbin/dnctl sched show 2>/dev/null', $out);
+				$sched = scg_dn_parse_pipes($out);
+				$out = array();
+				exec('/sbin/dnctl pipe show 2>/dev/null', $out);
+				$pipe = scg_dn_parse_pipes($out);
+				$dn_cache = array($sched, $pipe);
+				$dn_read = $now;
+			} else {
+				list($sched, $pipe) = $dn_cache;
+			}
 			$pt('dnctl', $t0);
 			$t_tick += hrtime(true) - $t0;
 			$pipes = array();
@@ -4033,7 +4067,14 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			$ar->holdBase = $child && $ar->gwstate === 'down';
 			$t0 = hrtime(true);
 			foreach ($ar->tick($now, $pipes, $ifbytes) as $num => $kbit) {
-				scg_ar_set_bw($num, $kbit);
+				if (scg_ar_set_bw($num, $kbit) && $dn_cache !== null) {
+					/* zwischengespeicherte Werte nachfuehren, sonst saehe die naechste Runde einen "Reset" */
+					foreach (array(0, 1) as $ci) {
+						if (isset($dn_cache[$ci][$num])) {
+							$dn_cache[$ci][$num]['bw'] = max(1, (int)round($kbit)) * 1000;
+						}
+					}
+				}
 			}
 			$pt('setbw', $t0);
 			$t_tick += hrtime(true) - $t0;

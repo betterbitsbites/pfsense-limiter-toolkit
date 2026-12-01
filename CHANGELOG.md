@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.3
+- Autorate (issue #16), fewer processing pauses:
+  - When throughput comes from the interface counters (the usual case), the
+    limiters are read with `dnctl` every 2 s instead of every tick; under
+    load `dnctl` often waits for the kernel. A reset of the bandwidth by a
+    filter reload is still noticed within 2 s.
+  - Limiter names and numbers (`read_dummynet_config`) are looked up only
+    when the configuration changes, else every 5 min (was every 30 s).
+  - Pauses over 1 s are written to the system log with the time per section;
+    `stalls` in the status file also keeps the longest pause per section
+    (`maxby`).
+
 ## 0.7.2
 - Limiter Live (issue #23): **Reset states** also for VPN tunnels. It ends
   all states of the tunnel interface and the matching inside states

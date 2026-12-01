@@ -152,6 +152,13 @@ History of changes: `CHANGELOG.md`.
   `gwstate` control (carries traffic) / idle / sleeping / down / paused;
   latency probes only in the primary child (default route). Children exit
   and restore their limiters when the parent is gone.
+- **Processing pauses (issue #16):** the loop times its sections
+  (`gwstatus`, `route`, `resolve`, `dnctl`, `setbw`, `tick`, `files`,
+  `status`); pauses > 20 ms are counted in `stalls` (attributed to the largest
+  section, `other` = no CPU time), pauses > 1 s go to the system log. With
+  throughput from interface counters `dnctl show` runs every 2 s (cache kept
+  in step with own `set_bw`); `scg_dn_names()` only on config change or every
+  5 min.
 - **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
   latency (and timestamp upload base) of every target per line (`gw:<name>`
   in gateway mode, `main` / `fo:<if>` in single mode; memory file key
