@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.3');
+define('SCG_VERSION', '0.7.4');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -1758,7 +1758,64 @@ function scg_dn_parse_pipes($lines) {
  * selbst abgefragt. Fallback: gleiche Logik nachgebildet (Pipes in
  * Konfigurationsreihenfolge, Queues fortlaufend je Limiter).
  */
-function scg_dn_names() {
+define('SCG_DN_NAMES_CACHE', '/var/run/scg_dn_names.json');
+
+/*
+ * scg_dn_names() mit Zwischenspeicher (Issue #16): read_dummynet_config()
+ * kann auf ausgelasteten Systemen mehrere Sekunden dauern. Das Ergebnis
+ * gilt, solange config.xml und die geladenen Limiter-Regeln unveraendert
+ * sind. $stale_ok: einen veralteten Stand zurueckgeben statt neu zu
+ * rechnen (Autorate-Gateway-Prozesse; der Elternprozess rechnet neu).
+ */
+function scg_dn_names($stale_ok = false) {
+	global $g;
+	$cfile = (isset($g['conf_path']) ? $g['conf_path'] : '/cf/conf') . '/config.xml';
+	clearstatcache(true, $cfile);
+	clearstatcache(true, SCG_DN_RULES);
+	$key = (string)@filemtime($cfile) . '|' . (string)@filemtime(SCG_DN_RULES);
+	$read = function () use ($key, $stale_ok) {
+		$j = json_decode((string)@file_get_contents(SCG_DN_NAMES_CACHE), true);
+		if (!is_array($j) || !isset($j['key'], $j['names']) || !is_array($j['names']) || count($j['names']) != 3) {
+			return null;
+		}
+		if ($j['key'] !== $key && !$stale_ok) {
+			return null;
+		}
+		/* JSON macht aus Zahlen-Schluesseln Strings: zurueck in Ganzzahlen */
+		$out = array();
+		foreach ($j['names'] as $i => $part) {
+			$out[$i] = ($i < 2) ? array_combine(array_map('intval', array_keys((array)$part)), array_values((array)$part)) : array_map('intval', (array)$part);
+		}
+		return $out;
+	};
+	$r = $read();
+	if ($r !== null) {
+		return $r;
+	}
+	/* Nur ein Prozess rechnet; die anderen warten und lesen dann sein Ergebnis */
+	$lk = @fopen(SCG_DN_NAMES_CACHE . '.lock', 'c');
+	if ($lk) {
+		@flock($lk, LOCK_EX);
+		$r = $read();
+		if ($r !== null) {
+			@flock($lk, LOCK_UN);
+			@fclose($lk);
+			return $r;
+		}
+	}
+	$r = scg_dn_names_uncached();
+	$tmp = SCG_DN_NAMES_CACHE . '.' . getmypid() . '.tmp';
+	if (@file_put_contents($tmp, json_encode(array('key' => $key, 'names' => $r))) !== false) {
+		@rename($tmp, SCG_DN_NAMES_CACHE);
+	}
+	if ($lk) {
+		@flock($lk, LOCK_UN);
+		@fclose($lk);
+	}
+	return $r;
+}
+
+function scg_dn_names_uncached() {
 	$pname = array();
 	$qname = array();
 	$porder = array();

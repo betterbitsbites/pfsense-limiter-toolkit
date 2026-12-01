@@ -3540,8 +3540,6 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 	$stall_end = null;
 	/* Zeit je Abschnitt seit dem letzten Empfang (ns), um Verarbeitungspausen zuzuordnen */
 	$phase = array();
-	$dn_pname = null;     /* Limiter-Namen, zuletzt gelesen um $dn_at */
-	$dn_at = 0;
 	$dn_cache = null;     /* letzte Ausgabe von dnctl sched/pipe show, gelesen um $dn_read */
 	$dn_read = 0;
 	$pt = function ($k, $t0) use (&$phase) {
@@ -3701,11 +3699,12 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 				}
 				/* Modus "gateway": geaenderte Paare/Profile startet der Elternprozess neu */
 			}
-			/* Limiter-Namen (read_dummynet_config, teuer) nur bei Aenderungen, sonst alle 5 min (Issue #16) */
-			if ($dn_pname === null || $cfg_changed || $now - $dn_at >= 300) {
-				list($dn_pname) = scg_dn_names();
-				$dn_at = $now;
-			}
+			/*
+			 * Limiter-Namen aus dem Zwischenspeicher (Issue #16). Gateway-Prozesse
+			 * nehmen auch einen veralteten Stand und rechnen nie selbst (bis auf
+			 * den allerersten Start); der Elternprozess rechnet nach Aenderungen neu.
+			 */
+			list($dn_pname) = scg_dn_names($child);
 			$ar->resolve($dn_pname);
 			$wan = scg_ar_wan($cfg);
 			$ar->source = $wan ? array('kind' => 'iface', 'descr' => $wan[2], 'real' => $wan[1]) : array('kind' => 'limiter');
@@ -4270,6 +4269,10 @@ function scg_ar_run_parent($cfg) {
 			}
 			if ($mt !== false && $mt !== null) {
 				$cfg_mtime = $mt;
+			}
+			/* Limiter-Namen fuer die Gateway-Prozesse aktuell halten (rechnet nur nach Aenderungen, Issue #16) */
+			if (!$cfg_err) {
+				scg_dn_names();
 			}
 			if (!scg_ar_gwmode($sset) || (empty($cfg['enable']) && empty($cfg['monitor']))) {
 				/* Modus gewechselt oder Autorate aus: alles zuruecksetzen, daemon startet neu */

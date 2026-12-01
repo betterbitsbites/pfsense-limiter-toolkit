@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.4
+- Limiter names and numbers (pfSense `read_dummynet_config`) are cached in
+  `/var/run/scg_dn_names.json` until `config.xml` or the loaded limiter rules
+  change (issue #16). On a busy system the lookup took 7–9 s; Limiter Live
+  did it on every refresh (high php-fpm load), and the Autorate gateway
+  processes stood still while doing it. Now only one process computes after a
+  change (the others wait for its result); the gateway processes never
+  compute themselves, the parent process keeps the cache current.
+
 ## 0.7.3
 - Autorate (issue #16), fewer processing pauses:
   - When throughput comes from the interface counters (the usual case), the

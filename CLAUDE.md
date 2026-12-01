@@ -157,8 +157,10 @@ History of changes: `CHANGELOG.md`.
   `status`); pauses > 20 ms are counted in `stalls` (attributed to the largest
   section, `other` = no CPU time), pauses > 1 s go to the system log. With
   throughput from interface counters `dnctl show` runs every 2 s (cache kept
-  in step with own `set_bw`); `scg_dn_names()` only on config change or every
-  5 min.
+  in step with own `set_bw`). `scg_dn_names()` is cached in
+  `/var/run/scg_dn_names.json` (key: mtime of config.xml and
+  `/tmp/rules.limiter`, flock so only one process computes; it can take
+  seconds); gateway processes call it with `$stale_ok`, the parent refreshes.
 - **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
   latency (and timestamp upload base) of every target per line (`gw:<name>`
   in gateway mode, `main` / `fo:<if>` in single mode; memory file key
