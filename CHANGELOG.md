@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.7.0
+- **Queues per gateway** (issue #20, design in `docs/design-0.7.0.md`): new
+  shaping mode next to the old one. Limiters are assigned to gateways
+  (System > Routing) instead of to interfaces; the interface rules only mark
+  traffic with interface and class (pf tag); on each gateway interface
+  floating `match out … tagged` rules put it into the class queues of that
+  gateway's limiters (`D<n>_/U<n>_<tag>_<class>`). The queue follows the line a
+  connection actually leaves through (failover, load balancing). VPN gateways
+  can follow a gateway group (OpenVPN client over a failover group): their
+  rules switch to the active member's limiters. Latency probes per gateway.
+- Gateways can be marked **"Limited data volume"**: Autorate pings such a
+  line only with the echo targets, once per second, and not at all while it
+  is idle; no reflectors, no latency probes, no reflector selection, no speed
+  test.
+- **Autorate per gateway, several at once** (issue #22): one Autorate
+  process per gateway with its own limiters (a parent process starts and
+  watches them). Each gateway has its own min/base/max, learned base, base
+  latency, minute history and reflector selection, and pings from its own
+  interface address (pfSense sends it out of that WAN). A gateway is
+  controlled whenever it carries traffic – also a gateway marked down that
+  still carries traffic; online without traffic = idle, reported down
+  without traffic = limits at base. pfSense decides which gateway is used;
+  there is no active/standby switching any more. Latency per interface runs
+  on the gateway with the default route.
+- Autorate page: state of every gateway (controlling, idle, pings sleeping,
+  gateway down, paused, off) with current limits; "Select reflectors now"
+  per gateway. The **maximum** per gateway is the bandwidth of its limiter
+  (Firewall > Traffic Shaper > Limiters), shown read-only; only minimum and
+  base are entered.
+- Reflector selection: postponed while the line is congested (congestion
+  window or a cut in the last 2 minutes; under congestion every candidate
+  looks slow); if the country lookup over a gateway fails, the country of
+  the last selection is used instead of the worldwide list; clearer error
+  when all candidates lose too much in the long test.
+- Reflector selection per gateway runs in parallel (one lock per gateway);
+  "selection running" only shows for that gateway. The long test checks the
+  candidates in groups of four (the rate the service uses later) for 10 s
+  each, with the line's own loss (echo targets) added to the 5 % limit;
+  values of a failed test are kept in the selection file (`failed`). While a
+  selection runs, the Autorate page checks every 3 s and reloads itself when
+  it has finished.
+- Limiter Live: state per limiter pair, one Autorate block per
+  gateway, gateway selector for the graphs (5 min, history, latency).
+- Class Generator: tag prefilled from the interface name; WAN members of
+  gateway groups are not offered as shaped interfaces.
+- Limiter Live: limiter panels with gateway names, classes and totals over
+  all limiter pairs, data cap / sleeping pings.
+- Autorate page: "Measure throughput at", "Ping interval" and "Congestion
+  threshold" were hidden with ping type Echo since 0.6.12.
+- `tests/run.sh` also fails on PHP parse errors.
+- Autorate keeps the **base latency per line** (each gateway; in the single
+  mode the main WAN and the failover line): a slower backup line learns its
+  own base latency instead of inheriting the main line's, which made every
+  ping look like congestion and pushed the limits and the learned base to the
+  minimum. Learned base per gateway from earlier 0.7.0 test builds is reset
+  once.
+
 ## 0.6.26
 - Reflector selection is skipped while the default route uses another WAN
   than the measured one (failover to a backup line): the list download and

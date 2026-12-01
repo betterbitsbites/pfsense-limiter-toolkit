@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.6.26');
+define('SCG_VERSION', '0.7.0');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -35,6 +35,8 @@ define('SCG_CONNS_SNAP', '/var/run/scg_conns.json');
 define('SCG_QTAG', '[SCG]');      /* Prefix der Queue-Beschreibung */
 define('SCG_RTAG', 'SCG:');       /* Prefix der Regelbeschreibung bis 0.1.2 */
 define('SCG_RTAG2', 'SCG Pipe ');  /* Prefix ab 0.1.3: zeigt die Limiter-Pipes */
+define('SCG_RTAG3', 'SCG Gate ');  /* Gateway-Regeln (0.7.0, Modus "gateway") */
+define('SCG_GW_FOLLOW', '/var/db/scg_gw_follow.json');  /* VPN-Gateway => beim Anwenden benutztes Paar */
 define('SCG_DESCR_MAX', 52);      /* pfSense-Grenze fuer Regelbeschreibungen */
 define('SCG_CFG', 'installedpackages/shaperclassgen/settings');
 
@@ -483,6 +485,8 @@ function scg_default_settings($scheme = 'simple') {
 		'gamenets_extra' => '',
 		'asn_url' => 'https://asn.ipinfo.app/api/text/list/AS%s',
 		'localnets' => '10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 224.0.0.0/4 fc00::/7 fe80::/10 ff00::/8',
+		'mode' => 'single',   /* 'single' | 'gateway' (0.7.0, Queues pro Gateway) */
+		'gw' => array(),      /* Gateway => array('down', 'up', 'cap', 'follow') */
 	);
 	foreach (scg_classes($scheme) as $c => $d) {
 		$s['classes'][$c] = array('weight' => $d['weight'], 'aqm' => 'codel', 'qlimit' => '');
@@ -622,7 +626,8 @@ function scg_is_generated_rule($r) {
 	if (isset($r['scg']) && $r['scg'] == 'yes') {
 		return true;
 	}
-	return isset($r['descr']) && (strpos($r['descr'], SCG_RTAG) === 0 || strpos($r['descr'], SCG_RTAG2) === 0);
+	return isset($r['descr']) && (strpos($r['descr'], SCG_RTAG) === 0 || strpos($r['descr'], SCG_RTAG2) === 0 ||
+		strpos($r['descr'], SCG_RTAG3) === 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -645,6 +650,14 @@ function scg_validate($s, &$errors) {
 			$errors[] = scg_t('Tag "%s" is used twice.', $t);
 		}
 		$tags[strtolower($t)] = true;
+		$f = floatval($v['factor']);
+		if ($f <= 0 || $f > 1) {
+			$errors[] = scg_t('Priority factor for %s must be between 0.01 and 1.', $v['if']);
+		}
+		/* Modus "gateway": Limiter haengen an den Gateways (scg_validate_gw) */
+		if (scg_gw_mode($s)) {
+			continue;
+		}
 		if (empty($v['down']) || !isset($pipes[$v['down']])) {
 			$errors[] = scg_t('No valid download limiter selected for %s.', $v['if']);
 		}
@@ -653,10 +666,6 @@ function scg_validate($s, &$errors) {
 		}
 		if (!empty($v['down']) && $v['down'] === $v['up']) {
 			$errors[] = scg_t('Download and upload limiter are identical for %s.', $v['if']);
-		}
-		$f = floatval($v['factor']);
-		if ($f <= 0 || $f > 1) {
-			$errors[] = scg_t('Priority factor for %s must be between 0.01 and 1.', $v['if']);
 		}
 	}
 	foreach ($s['classes'] as $c => $d) {
@@ -848,6 +857,11 @@ function scg_make_rule($v, $cls, $s, $descr, $proto = null, $ipproto = 'inet46',
 		'pdnpipe' => scg_qname('down', $v['tag'], $cls),
 		'scg' => 'yes',
 	);
+	if (scg_gw_mode($s)) {
+		/* Modus "gateway": nur markieren; die Gateway-Regeln (out) waehlen die Queues */
+		unset($r['dnpipe'], $r['pdnpipe']);
+		$r['tag'] = scg_pftag($v['tag'], $cls);
+	}
 	if ($dstaddr !== null && $dstaddr !== '') {
 		$r['destination'] = array('address' => $dstaddr);
 	}
@@ -936,7 +950,8 @@ function scg_latprobe_rule($v, $wanifs, $tos, $cls) {
 /*
  * Messkanaele aus den tatsaechlich erzeugten Regeln (nicht aus den
  * gespeicherten Einstellungen): nur was angewendet ist, wird gemessen.
- * Liefert array(array('tag', 'if', 'tos' (int), 'class'), ...) in Regelreihenfolge.
+ * Liefert array(array('tag', 'if', 'tos' (int), 'class', 'gw', 'gws'), ...) in
+ * Regelreihenfolge; 'gw'/'gws' nur im Modus "gateway" belegt (sonst '' / leer).
  */
 function scg_latprobe_channels() {
 	$ifs = array();
@@ -952,23 +967,55 @@ function scg_latprobe_channels() {
 		if (!scg_is_generated_rule($r) || empty($r['dscp']) || ($r['direction'] ?? '') !== 'out' || isset($r['disabled'])) {
 			continue;
 		}
-		if (!preg_match('/^U_([A-Za-z0-9]+)_(q[A-Za-z0-9]+)$/', (string)($r['dnpipe'] ?? ''), $m) ||
+		if (!preg_match('/^U\d*_([A-Za-z0-9]+)_(q[A-Za-z0-9]+)$/', (string)($r['dnpipe'] ?? ''), $m) ||
 		    !preg_match('/^0x([0-9a-f]{2})$/i', (string)$r['dscp'], $t)) {
 			continue;
 		}
 		$tos = hexdec($t[1]);
-		if ($tos == 0 || isset($seen[$tos])) {
+		if ($tos == 0) {
 			continue;
 		}
-		$seen[$tos] = true;
-		$out[] = array('tag' => $m[1], 'if' => $ifs[$m[1]] ?? '', 'tos' => $tos, 'class' => $m[2]);
+		/* Modus "gateway": dieselbe Probe (DSCP) auf jedem Gateway-Interface, ein Kanal je DSCP */
+		$gw = (string)($r['scg_gw'] ?? '');
+		if (isset($seen[$tos])) {
+			if ($gw !== '' && !in_array($gw, $out[$seen[$tos]]['gws'], true)) {
+				$out[$seen[$tos]]['gws'][] = $gw;
+			}
+			continue;
+		}
+		$seen[$tos] = count($out);
+		$out[] = array('tag' => $m[1], 'if' => $ifs[$m[1]] ?? '', 'tos' => $tos, 'class' => $m[2], 'gw' => '', 'gws' => $gw !== '' ? array($gw) : array());
+	}
+	/* 'gw': Standard-Gateway unter den Gateways mit Probe-Regel, sonst das erste; 'gws': alle */
+	$def = null;
+	foreach ($out as $i => $c) {
+		if (!$c['gws']) {
+			continue;
+		}
+		if ($def === null) {
+			$def = array();
+			foreach (scg_gateways() as $name => $g) {
+				if (!empty($g['default'])) {
+					$def[] = $name;
+				}
+			}
+		}
+		$hit = array_values(array_intersect($c['gws'], $def));
+		$out[$i]['gw'] = $hit ? $hit[0] : $c['gws'][0];
 	}
 	return $out;
 }
 
-function scg_build_plan($s) {
-	$plan = array('queues' => array(), 'rules' => array(), 'perif' => array(), 'aliases' => array(), 'probes' => array(), 'notes' => array());
+/*
+ * $status: Gateway-Status (scg_gw_status) fuer 'follow'-Gateways im Modus
+ * "gateway"; null = aktueller Status.
+ */
+function scg_build_plan($s, $status = null) {
+	$plan = array('queues' => array(), 'rules' => array(), 'perif' => array(), 'aliases' => array(), 'probes' => array(), 'notes' => array(),
+		'follow' => array());
 	$sch = scg_scheme($s);
+	$gwmode = scg_gw_mode($s);
+	$pairs = $gwmode ? scg_gw_pairs($s) : array();
 	$asns = scg_gamenet_asns($s);
 	foreach ($asns as $n => $lbl) {
 		$lbl = ($lbl === "AS{$n}") ? '' : $lbl;
@@ -992,16 +1039,20 @@ function scg_build_plan($s) {
 			$cs = $s['classes'][$cls];
 			$w = (int)round(intval($cs['weight']) * $f);
 			$w = max(1, min(100, $w));
-			foreach (array('down', 'up') as $dir) {
-				$plan['queues'][] = array(
-					'pipe' => ($dir == 'down') ? $v['down'] : $v['up'],
-					'name' => scg_qname($dir, $v['tag'], $cls),
-					'weight' => $w,
-					'aqm' => $cs['aqm'],
-					'qlimit' => $cs['qlimit'],
-					'ecn' => $ecn,
-					'description' => SCG_QTAG . " {$v['tag']} {$cls} " . ($dir == 'down' ? 'Download' : 'Upload'),
-				);
+			/* Modus "gateway": dieselben Queues unter jedem Limiter-Paar (D<n>_/U<n>_) */
+			$targets = $gwmode ? $pairs : array(0 => array('down' => $v['down'] ?? '', 'up' => $v['up'] ?? ''));
+			foreach ($targets as $pn => $pair) {
+				foreach (array('down', 'up') as $dir) {
+					$plan['queues'][] = array(
+						'pipe' => $pair[$dir],
+						'name' => $gwmode ? scg_qname_gw($dir, $pn, $v['tag'], $cls) : scg_qname($dir, $v['tag'], $cls),
+						'weight' => $w,
+						'aqm' => $cs['aqm'],
+						'qlimit' => $cs['qlimit'],
+						'ecn' => $ecn,
+						'description' => SCG_QTAG . " {$v['tag']} {$cls} " . ($dir == 'down' ? 'Download' : 'Upload'),
+					);
+				}
 			}
 		}
 
@@ -1054,6 +1105,10 @@ function scg_build_plan($s) {
 		}
 		$plan['perif'][$v['if']] = count($rules);
 		$plan['rules'] = array_merge($plan['rules'], $rules);
+	}
+	if ($gwmode) {
+		scg_gw_plan($s, $plan, $status);
+		return $plan;
 	}
 	/* 4. Latenzmessung je Interface: eine Regel pro Interface am Ende des Blocks */
 	if (!empty($s['latprobe'])) {
@@ -1120,7 +1175,7 @@ function scg_strip(&$pipes, &$rules, &$oldnums) {
  */
 function scg_rule_identity($r) {
 	$keys = array('type', 'interface', 'ipprotocol', 'protocol', 'icmptype', 'direction',
-		'floating', 'source', 'destination', 'dscp', 'dnpipe', 'pdnpipe', 'descr');
+		'floating', 'source', 'destination', 'dscp', 'dnpipe', 'pdnpipe', 'tag', 'tagged', 'descr');
 	$f = array();
 	foreach ($keys as $k) {
 		if (isset($r[$k])) {
@@ -1285,10 +1340,71 @@ function scg_prefetch_urltables(&$plan, &$msgs) {
 	}
 }
 
+/*
+ * Tracker-IDs fuer neue generierte Regeln: unveraenderte Regeln behalten
+ * Tracker und Erstellzeit ($oldtrackers aus scg_generated_rule_trackers),
+ * sonst eine neue, in $rules (bleibende Regeln) unbenutzte ID.
+ */
+function scg_assign_trackers($planrules, $rules, $oldtrackers) {
+	/* Tracker-IDs eindeutig vergeben */
+	$trackers = array();
+	foreach ($rules as $r) {
+		if (isset($r['tracker'])) {
+			$trackers[$r['tracker']] = true;
+		}
+	}
+	$t = (int)microtime(true);
+	$now = time();
+	$user = 'ShaperClassGen';
+	if (isset($_SESSION['Username'])) {
+		$user = $_SESSION['Username'] . '@ShaperClassGen';
+	}
+	/* trackers of the previous generated rules are never handed to a different rule */
+	$retired = array();
+	foreach ($oldtrackers as $list) {
+		foreach ($list as $o) {
+			$retired[$o['tracker']] = true;
+		}
+	}
+	$new = array();
+	foreach ($planrules as $r) {
+		/*
+		 * Unchanged rules keep their tracker and creation time, so tools that
+		 * identify rules by tracker (rule statistics, Home Assistant switches)
+		 * don't see a new rule on every apply.
+		 */
+		$id = scg_rule_identity($r);
+		$old = null;
+		while (!empty($oldtrackers[$id])) {
+			$cand = array_shift($oldtrackers[$id]);
+			if (!isset($trackers[$cand['tracker']])) {
+				$old = $cand;
+				break;
+			}
+		}
+		if ($old !== null) {
+			$trackers[$old['tracker']] = true;
+			$r['tracker'] = $old['tracker'];
+			$r['created'] = $old['created'] ?: array('time' => $now, 'username' => $user);
+		} else {
+			while (isset($trackers[$t]) || isset($retired[$t])) {
+				$t++;
+			}
+			$trackers[$t] = true;
+			$r['tracker'] = (string)$t;
+			$r['created'] = array('time' => $now, 'username' => $user);
+		}
+		$new[] = $r;
+	}
+	return $new;
+}
+
 function scg_apply($s, &$errors, &$msgs) {
 	$plan = scg_build_plan($s);
 	if (empty($plan['queues'])) {
-		$errors[] = scg_t('No interface enabled - nothing to generate.');
+		$errors[] = (scg_gw_mode($s) && scg_gw_has_vlans($s))
+			? scg_t('No gateway has limiters - nothing to generate.')
+			: scg_t('No interface enabled - nothing to generate.');
 		return false;
 	}
 	scg_prefetch_urltables($plan, $msgs);
@@ -1381,56 +1497,7 @@ function scg_apply($s, &$errors, &$msgs) {
 		$pipes[$pi]['queue'][] = $entry;
 	}
 
-	/* Tracker-IDs eindeutig vergeben */
-	$trackers = array();
-	foreach ($rules as $r) {
-		if (isset($r['tracker'])) {
-			$trackers[$r['tracker']] = true;
-		}
-	}
-	$t = (int)microtime(true);
-	$now = time();
-	$user = 'ShaperClassGen';
-	if (isset($_SESSION['Username'])) {
-		$user = $_SESSION['Username'] . '@ShaperClassGen';
-	}
-	/* trackers of the previous generated rules are never handed to a different rule */
-	$retired = array();
-	foreach ($oldtrackers as $list) {
-		foreach ($list as $o) {
-			$retired[$o['tracker']] = true;
-		}
-	}
-	$new = array();
-	foreach ($plan['rules'] as $r) {
-		/*
-		 * Unchanged rules keep their tracker and creation time, so tools that
-		 * identify rules by tracker (rule statistics, Home Assistant switches)
-		 * don't see a new rule on every apply.
-		 */
-		$id = scg_rule_identity($r);
-		$old = null;
-		while (!empty($oldtrackers[$id])) {
-			$cand = array_shift($oldtrackers[$id]);
-			if (!isset($trackers[$cand['tracker']])) {
-				$old = $cand;
-				break;
-			}
-		}
-		if ($old !== null) {
-			$trackers[$old['tracker']] = true;
-			$r['tracker'] = $old['tracker'];
-			$r['created'] = $old['created'] ?: array('time' => $now, 'username' => $user);
-		} else {
-			while (isset($trackers[$t]) || isset($retired[$t])) {
-				$t++;
-			}
-			$trackers[$t] = true;
-			$r['tracker'] = (string)$t;
-			$r['created'] = array('time' => $now, 'username' => $user);
-		}
-		$new[] = $r;
-	}
+	$new = scg_assign_trackers($plan['rules'], $rules, $oldtrackers);
 	/*
 	 * Generierte Match-Regeln an den Anfang setzen, damit sie vor allen
 	 * Quick-Regeln (pass/block) ausgewertet werden. Trenner werden mitgezogen.
@@ -1509,6 +1576,7 @@ function scg_apply($s, &$errors, &$msgs) {
 	scg_adjust_separators($oldoff, count($new));
 	$s['sepshift'] = true;
 	scg_store_settings($s);
+	scg_gw_follow_write(scg_gw_mode($s) ? $plan['follow'] : null);
 	write_config("ShaperClassGen: " . count($plan['queues']) . " Queues und " . count($new) . " Regeln erzeugt");
 
 	scg_dnctl_delete($removed);
@@ -1583,6 +1651,7 @@ function scg_remove_all(&$msgs) {
 	$st = scg_load_settings();
 	$st['sepshift'] = true;
 	scg_store_settings($st);
+	scg_gw_follow_write(null);
 	write_config("ShaperClassGen: generierte Objekte entfernt");
 	scg_dnctl_delete($oldnums);
 	filter_configure();
@@ -2288,4 +2357,598 @@ function shaperclassgen_deinstall() {
 	}
 	@unlink('/var/tmp/scg_speedtest.bin');
 	return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Queues pro Gateway (0.7.0): Grundlagen                              */
+/* ------------------------------------------------------------------ */
+/*
+ * Einstellungen (siehe docs/design-0.7.0.md):
+ *   'mode' => 'single' (wie bisher: Limiter je Interface in vlans[].down/up)
+ *           | 'gateway' (Klassen per pf-Tag, Queues je Gateway)
+ *   'gw'   => Gateway-Name => array(
+ *               'down' => Limitername | '',  'up' => Limitername | '',
+ *               'cap'  => bool (begrenztes Datenvolumen),
+ *               'follow' => '' | Name einer Gateway-Gruppe (nur VPN: Tunnel
+ *                           laeuft ueber diese Gruppe, nimmt die Limiter des
+ *                           gerade aktiven Mitglieds))
+ */
+
+/* Gateways aus System > Routing: Name => array(name, if, real, descr, ipproto, kind wan|vpn, default) */
+function scg_gateways() {
+	$list = array();
+	if (function_exists('return_gateways_array')) {
+		$list = (array)@return_gateways_array(false, false, true);
+	} else {
+		foreach ((array)scg_cfg_get('gateways/gateway_item', array()) as $g) {
+			if (is_array($g) && !empty($g['name'])) {
+				$list[$g['name']] = $g;
+			}
+		}
+	}
+	$descr = function_exists('get_configured_interface_with_descr') ? get_configured_interface_with_descr() : array();
+	$out = array();
+	foreach ($list as $name => $g) {
+		if (!is_array($g) || empty($g['interface']) || !empty($g['disabled'])) {
+			continue;
+		}
+		$if = $g['friendlyiface'] ?? $g['interface'];
+		if (!isset($descr[$if])) {
+			/* return_gateways_array liefert teils das echte Interface */
+			foreach ($descr as $fif => $d) {
+				if (scg_if_real($fif) === $g['interface']) {
+					$if = $fif;
+				}
+			}
+		}
+		$real = scg_if_real($if);
+		$out[(string)($g['name'] ?? $name)] = array('name' => (string)($g['name'] ?? $name), 'if' => $if, 'real' => $real,
+			'descr' => $descr[$if] ?? $if, 'ipproto' => $g['ipprotocol'] ?? 'inet',
+			'kind' => scg_if_is_tunnel($real) ? 'vpn' : 'wan', 'default' => !empty($g['isdefaultgw']) || !empty($g['defaultgw']));
+	}
+	return $out;
+}
+
+/* Gateway-Gruppen: Name => array(Gateway-Name => Tier) */
+function scg_gateway_groups() {
+	$out = array();
+	foreach ((array)scg_cfg_get('gateways/gateway_group', array()) as $grp) {
+		if (!is_array($grp) || empty($grp['name'])) {
+			continue;
+		}
+		$m = array();
+		foreach ((array)($grp['item'] ?? array()) as $it) {
+			$p = explode('|', (string)$it);
+			if ($p[0] !== '') {
+				$m[$p[0]] = intval($p[1] ?? 1);
+			}
+		}
+		asort($m);
+		$out[$grp['name']] = $m;
+	}
+	return $out;
+}
+
+/* Status der Gateways (pfSense-Ueberwachung): Name => 'online' | 'down' | 'unknown' */
+function scg_gw_status() {
+	$out = array();
+	if (function_exists('return_gateways_status')) {
+		foreach ((array)@return_gateways_status(true) as $name => $st) {
+			$s = strtolower((string)($st['status'] ?? ''));
+			$out[$name] = ($s === 'down' || $s === 'force_down' || strpos($s, 'down') !== false) ? 'down' : ($s === '' ? 'unknown' : 'online');
+		}
+	}
+	return $out;
+}
+
+/* Aktives Mitglied einer Gruppe: niedrigstes Tier, das nicht "down" ist; sonst null */
+function scg_gw_group_active($group, $status = null) {
+	$groups = scg_gateway_groups();
+	if (!isset($groups[$group])) {
+		return null;
+	}
+	$status = $status ?? scg_gw_status();
+	foreach ($groups[$group] as $gw => $tier) {
+		if (($status[$gw] ?? 'unknown') !== 'down') {
+			return $gw;
+		}
+	}
+	return null;
+}
+
+/*
+ * Limiter-Paare im Modus "gateway": Nummer (1..) => array('down', 'up', 'gws' => Gateways).
+ * Gleiche Limiter bei mehreren Gateways = ein Paar. Gateways mit 'follow'
+ * bekommen kein eigenes Paar. Reihenfolge: wie in scg_gateways().
+ */
+function scg_gw_pairs($s) {
+	$pairs = array();
+	$idx = array();
+	foreach (scg_gateways() as $name => $g) {
+		$c = $s['gw'][$name] ?? null;
+		if (!is_array($c) || !empty($c['follow']) || ($c['down'] ?? '') === '' || ($c['up'] ?? '') === '') {
+			continue;
+		}
+		$k = $c['down'] . '|' . $c['up'];
+		if (!isset($idx[$k])) {
+			$idx[$k] = count($pairs) + 1;
+			$pairs[$idx[$k]] = array('down' => $c['down'], 'up' => $c['up'], 'gws' => array());
+		}
+		$pairs[$idx[$k]]['gws'][] = $name;
+	}
+	return $pairs;
+}
+
+/*
+ * Paar-Nummer eines Gateways oder null. Bei 'follow' das Paar des aktiven
+ * Mitglieds der Gruppe ($active = Gateway-Name, sonst aus dem Status).
+ */
+function scg_gw_pair_of($s, $gw, $active = null) {
+	$c = $s['gw'][$gw] ?? null;
+	if (!is_array($c)) {
+		return null;
+	}
+	if (!empty($c['follow'])) {
+		$gw = $active ?? scg_gw_group_active($c['follow']);
+		if ($gw === null) {
+			return null;
+		}
+	}
+	foreach (scg_gw_pairs($s) as $n => $p) {
+		if (in_array($gw, $p['gws'], true)) {
+			return $n;
+		}
+	}
+	return null;
+}
+
+/* Gateway mit begrenztem Datenvolumen? */
+function scg_gw_cap($s, $gw) {
+	return !empty($s['gw'][$gw]['cap']);
+}
+
+/* Queue-Name im Modus "gateway": D<Paar>_<Tag>_<Klasse> bzw. U<Paar>_... (max. 32 Zeichen) */
+function scg_qname_gw($dir, $n, $tag, $cls) {
+	return ($dir == 'down' ? 'D' : 'U') . intval($n) . '_' . $tag . '_' . $cls;
+}
+
+/* pf-Tag fuer Interface und Klasse */
+function scg_pftag($tag, $cls) {
+	return 'SCG_' . $tag . '_' . $cls;
+}
+
+/* Tag-Vorschlag aus dem Interface-Namen: nur Buchstaben/Ziffern, gross, max. 10 */
+function scg_tag_suggest($descr) {
+	return substr(strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$descr)), 0, 10);
+}
+
+/* ------------------------------------------------------------------ */
+/* Queues pro Gateway (0.7.0): Teil A - Regeln und Queues              */
+/* ------------------------------------------------------------------ */
+/*
+ * Modus "gateway":
+ *  - Interface-Regeln (in, LAN-Seite) setzen nur den pf-Tag SCG_<Tag>_<Klasse>.
+ *  - Queues D<n>_/U<n>_<Tag>_<Klasse> unter jedem Limiter-Paar n.
+ *  - Gateway-Regeln: match out auf dem Gateway-Interface, tagged SCG_<Tag>_<Klasse>
+ *    -> dnpipe U<n>_..., pdnpipe D<n>_... (out = Upload, Antworten = Download).
+ *  - VPN-Gateways mit 'follow' bekommen beim Erzeugen das Paar des aktiven
+ *    Gruppenmitglieds; scg_gw_follow_refresh() zieht die Regeln bei einem
+ *    Wechsel nach.
+ */
+
+function scg_gw_mode($s) {
+	return is_array($s) && ($s['mode'] ?? 'single') === 'gateway';
+}
+
+/* Mindestens ein aktiviertes Interface? */
+function scg_gw_has_vlans($s) {
+	foreach ((array)($s['vlans'] ?? array()) as $v) {
+		if (!empty($v['enable'])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Beschreibung einer Gateway-Regel: "SCG Gate <Gateway> <Tag>_<Klasse>", Gateway notfalls gekuerzt */
+function scg_gw_rule_descr($gw, $tag, $cls) {
+	$tail = " {$tag}_{$cls}";
+	$room = SCG_DESCR_MAX - strlen(SCG_RTAG3) - strlen($tail);
+	return SCG_RTAG3 . substr((string)$gw, 0, max(1, $room)) . $tail;
+}
+
+/* Gateway-Regel: Verkehr mit dem Tag eines Interfaces/einer Klasse in die Queues des Paares $n */
+function scg_gw_rule($g, $n, $tag, $cls) {
+	return array(
+		'type' => 'match',
+		'interface' => $g['if'],
+		'ipprotocol' => (($g['ipproto'] ?? 'inet') === 'inet6') ? 'inet6' : 'inet',
+		'direction' => 'out',
+		'floating' => 'yes',
+		'statetype' => 'keep state',
+		'source' => array('any' => ''),
+		'destination' => array('any' => ''),
+		'tagged' => scg_pftag($tag, $cls),
+		'descr' => scg_gw_rule_descr($g['name'], $tag, $cls),
+		/* Richtung out auf dem Gateway = Upload; Antworten = Download */
+		'dnpipe' => scg_qname_gw('up', $n, $tag, $cls),
+		'pdnpipe' => scg_qname_gw('down', $n, $tag, $cls),
+		'scg' => 'yes',
+		'scg_gw' => $g['name'],
+	);
+}
+
+/* Latenz-Probe im Modus "gateway": eine Regel je Gateway-Interface und Interface-Kanal */
+function scg_gw_probe_rule($v, $g, $n, $tos, $cls) {
+	$r = scg_latprobe_rule($v, array($g['if']), $tos, $cls);
+	$r['descr'] = scg_rule_descr($v['tag'], $cls, 'Latency probe ' . $g['name']);
+	$r['dnpipe'] = scg_qname_gw('up', $n, $v['tag'], $cls);
+	$r['pdnpipe'] = scg_qname_gw('down', $n, $v['tag'], $cls);
+	$r['scg_gw'] = $g['name'];
+	return $r;
+}
+
+/*
+ * Gateway-Regeln und Latenz-Proben des Plans (Modus "gateway").
+ * $plan['follow'] = 'follow'-Gateway => benutztes Paar (null = keins aktiv).
+ */
+function scg_gw_plan($s, &$plan, $status = null) {
+	$status = $status ?? scg_gw_status();
+	$gws = scg_gateways();
+	$vlans = array();
+	foreach ((array)$s['vlans'] as $v) {
+		if (!empty($v['enable'])) {
+			$vlans[] = $v;
+		}
+	}
+	$classes = array_keys(scg_classes(scg_scheme($s)));
+	$targets = array();
+	foreach ($gws as $name => $g) {
+		$c = $s['gw'][$name] ?? null;
+		if (!is_array($c)) {
+			continue;
+		}
+		if (!empty($c['follow'])) {
+			$act = scg_gw_group_active($c['follow'], $status);
+			$n = ($act === null) ? null : scg_gw_pair_of($s, $name, $act);
+			$plan['follow'][$name] = $n;
+			if ($n === null) {
+				$plan['notes'][] = scg_t('Gateway %s follows %s, but the active member of the group has no limiters. Its traffic is not shaped for now.', $name, $c['follow']);
+				continue;
+			}
+		} else {
+			$n = scg_gw_pair_of($s, $name);
+			if ($n === null) {
+				continue;
+			}
+		}
+		$targets[$name] = $n;
+	}
+	foreach ($targets as $name => $n) {
+		foreach ($vlans as $v) {
+			foreach ($classes as $cls) {
+				$plan['rules'][] = scg_gw_rule($gws[$name], $n, $v['tag'], $cls);
+			}
+		}
+	}
+	if (empty($s['latprobe']) || !$vlans) {
+		return;
+	}
+	$pgws = array();
+	foreach ($targets as $name => $n) {
+		if (($gws[$name]['ipproto'] ?? 'inet') !== 'inet6') {
+			$pgws[$name] = $n;
+		}
+	}
+	if (!$pgws) {
+		$plan['notes'][] = scg_t('Latency per interface: no interface with a gateway found, no probe rules created.');
+		return;
+	}
+	$pool = scg_latprobe_tos_pool();
+	$lcls = scg_latprobe_class($s);
+	$k = 0;
+	foreach ($vlans as $v) {
+		if ($k >= count($pool)) {
+			$plan['notes'][] = scg_t('Latency per interface: only the first %d interfaces are measured.', count($pool));
+			break;
+		}
+		$plan['probes'][$v['tag']] = $pool[$k++];
+	}
+	foreach ($pgws as $name => $n) {
+		foreach ($vlans as $v) {
+			if (isset($plan['probes'][$v['tag']])) {
+				$plan['rules'][] = scg_gw_probe_rule($v, $gws[$name], $n, $plan['probes'][$v['tag']], $lcls);
+			}
+		}
+	}
+}
+
+/*
+ * Erste Belegung der Gateways beim Wechsel auf "gateway": das Standard-Gateway
+ * (bei einer Gruppe als Standard: deren Tier-1-Mitglieder) bekommt die Limiter,
+ * die die meisten aktivierten Interfaces bisher nutzen; alle anderen leer.
+ * Liefert array(Gateway => array('down', 'up', 'cap' => false, 'follow' => '')).
+ */
+function scg_gw_prefill($s) {
+	$gws = scg_gateways();
+	$count = array();
+	foreach (array(true, false) as $only) {
+		foreach ((array)($s['vlans'] ?? array()) as $v) {
+			if (($only && empty($v['enable'])) || ($v['down'] ?? '') === '' || ($v['up'] ?? '') === '' || $v['down'] === $v['up']) {
+				continue;
+			}
+			$k = $v['down'] . '|' . $v['up'];
+			$count[$k] = ($count[$k] ?? 0) + 1;
+		}
+		if ($count) {
+			break;
+		}
+	}
+	$down = $up = '';
+	if ($count) {
+		/* bei Gleichstand gewinnt das zuerst gefundene Paar */
+		$best = array_keys($count, max($count))[0];
+		list($down, $up) = explode('|', $best, 2);
+	}
+	$def = array();
+	foreach ($gws as $name => $g) {
+		if (!empty($g['default'])) {
+			$def[$name] = true;
+		}
+	}
+	if (!$def) {
+		$groups = scg_gateway_groups();
+		foreach (array('gateways/defaultgw4', 'gateways/defaultgw6') as $p) {
+			$d = (string)scg_cfg_get($p, '');
+			if (isset($gws[$d])) {
+				$def[$d] = true;
+			} elseif (isset($groups[$d]) && $groups[$d]) {
+				$tier = reset($groups[$d]);
+				foreach ($groups[$d] as $m => $t) {
+					if ($t == $tier && isset($gws[$m])) {
+						$def[$m] = true;
+					}
+				}
+			}
+		}
+	}
+	if (!$def) {
+		foreach ($gws as $name => $g) {
+			if ($g['kind'] === 'wan') {
+				$def[$name] = true;
+				break;
+			}
+		}
+	}
+	$out = array();
+	foreach ($gws as $name => $g) {
+		$on = isset($def[$name]) && $down !== '';
+		$out[$name] = array('down' => $on ? $down : '', 'up' => $on ? $up : '', 'cap' => false, 'follow' => '');
+	}
+	return $out;
+}
+
+/* Beim Anwenden benutzte Paare der 'follow'-Gateways (null = Datei entfernen) */
+function scg_gw_follow_write($map) {
+	if ($map === null) {
+		@unlink(SCG_GW_FOLLOW);
+		return;
+	}
+	@file_put_contents(SCG_GW_FOLLOW, json_encode((object)$map));
+}
+
+function scg_gw_follow_read() {
+	$d = @json_decode((string)@file_get_contents(SCG_GW_FOLLOW), true);
+	return is_array($d) ? $d : array();
+}
+
+/* Gateway, zu dem eine generierte out-Regel gehoert ('scg_gw', sonst ueber das Interface) */
+function scg_gw_rule_owner($r, $gws) {
+	if (!empty($r['scg_gw'])) {
+		return (string)$r['scg_gw'];
+	}
+	if (($r['direction'] ?? '') !== 'out' || !(strpos($r['descr'] ?? '', SCG_RTAG3) === 0 || !empty($r['dscp']))) {
+		return null;
+	}
+	foreach ($gws as $name => $g) {
+		if (($r['interface'] ?? '') === $g['if']) {
+			return $name;
+		}
+	}
+	return null;
+}
+
+/*
+ * 'follow'-Gateways (VPN ueber eine Gateway-Gruppe) nachziehen: Hat sich das
+ * aktive Mitglied einer Gruppe so geaendert, dass ein anderes Limiter-Paar
+ * gilt, werden nur die Gateway-Regeln (und Latenz-Proben) dieser Gateways
+ * ersetzt, die Firewall neu geladen und die States des Tunnel-Interfaces
+ * zurueckgesetzt (sie tragen die alten Queue-Nummern). Ist kein Mitglied mit
+ * Limitern aktiv, bleiben die Regeln wie sie sind.
+ * $status: Gateway-Status (scg_gw_status), null = aktuell.
+ * Liefert die Namen der geaenderten Gateways.
+ */
+function scg_gw_follow_refresh($status = null) {
+	$s = scg_load_settings();
+	if (!scg_gw_mode($s)) {
+		return array();
+	}
+	$stored = scg_gw_follow_read();
+	if (!$stored) {
+		return array();
+	}
+	$plan = scg_build_plan($s, $status ?? scg_gw_status());
+	$changed = array();
+	foreach ($stored as $gw => $pair) {
+		if (!array_key_exists($gw, $plan['follow'])) {
+			continue;
+		}
+		$np = $plan['follow'][$gw];
+		if ($np === null || ($pair !== null && (int)$pair === (int)$np)) {
+			continue;
+		}
+		$changed[$gw] = $np;
+	}
+	if (!$changed) {
+		return array();
+	}
+	$gws = scg_gateways();
+	$rules = scg_cfg_get('filter/rule', array());
+	if (!is_array($rules)) {
+		$rules = array();
+	}
+	$oldoff = scg_leading_generated_floating($rules);
+	$keep = array();
+	$old = array();
+	$pos = null;
+	foreach ($rules as $r) {
+		if (is_array($r) && scg_is_generated_rule($r) && isset($changed[(string)scg_gw_rule_owner($r, $gws)])) {
+			$old[] = $r;
+			if ($pos === null) {
+				$pos = count($keep);
+			}
+			continue;
+		}
+		$keep[] = $r;
+	}
+	if ($pos === null) {
+		/* bisher keine Regeln (kein Paar aktiv): ans Ende des generierten Blocks */
+		$pos = 0;
+		while (isset($keep[$pos]) && scg_is_generated_rule($keep[$pos])) {
+			$pos++;
+		}
+	}
+	$add = array_values(array_filter($plan['rules'], function($r) use ($changed) {
+		return isset($r['scg_gw']) && isset($changed[$r['scg_gw']]);
+	}));
+	$new = scg_assign_trackers($add, $keep, scg_generated_rule_trackers($old));
+	array_splice($keep, $pos, 0, $new);
+	scg_cfg_set('filter/rule', array_values($keep));
+	scg_adjust_separators($oldoff, scg_leading_generated_floating($keep));
+	$what = array();
+	foreach ($changed as $gw => $np) {
+		$what[] = "{$gw} -> {$np}";
+	}
+	write_config("ShaperClassGen: Gateway-Regeln nachgezogen (" . implode(', ', $what) . ")");
+	/* Synchron, damit neue States nach dem Zuruecksetzen schon die neuen Regeln sehen */
+	if (function_exists('filter_configure_sync')) {
+		filter_configure_sync();
+	} else {
+		filter_configure();
+	}
+	foreach (array_keys($changed) as $gw) {
+		$real = $gws[$gw]['real'] ?? '';
+		if ($real !== '' && preg_match('/^[A-Za-z0-9_.]+$/', $real)) {
+			exec(SCG_PFCTL . ' -i ' . escapeshellarg($real) . ' -Fs 2>&1');
+		}
+		$stored[$gw] = $changed[$gw];
+	}
+	scg_gw_follow_write($stored);
+	/* Hinweis, kein Fehler (log_error schreibt auf pfSense 2.9 "ERROR" davor) */
+	syslog(LOG_NOTICE, 'ShaperClassGen: gateway rules follow the active group member (' . implode(', ', $what) . ')');
+	return array_keys($changed);
+}
+
+/* ------------------------------------------------------------------ */
+/* Queues pro Gateway (0.7.0), Part B: Klassen-Generator-Seite         */
+/* ------------------------------------------------------------------ */
+
+/* Gateway-Einstellungen aus dem Formular: $post = $_POST, Ergebnis = neues $s['gw'] */
+function scg_gw_parse_post($s, $post) {
+	$gw = is_array($s['gw'] ?? null) ? $s['gw'] : array();
+	foreach (scg_gateways() as $name => $g) {
+		$d = trim((string)($post['gw_down'][$name] ?? ''));
+		$u = trim((string)($post['gw_up'][$name] ?? ''));
+		$c = array('down' => $d, 'up' => $u, 'cap' => $g['kind'] == 'wan' && !empty($post['gw_cap'][$name]), 'follow' => '');
+		if (strpos($d, 'follow:') === 0) {
+			/* VPN: folgt dem aktiven Mitglied einer Gateway-Gruppe, keine eigenen Limiter */
+			$c = array('down' => '', 'up' => '', 'cap' => false, 'follow' => substr($d, 7));
+		}
+		$gw[$name] = $c;
+	}
+	return $gw;
+}
+
+/* Limiter, die ein "follow"-Gateway der Gruppe gerade nutzt: array(down, up) oder null */
+function scg_gw_follow_now($s, $group, $status = null) {
+	$active = scg_gw_group_active($group, $status);
+	if ($active === null) {
+		return null;
+	}
+	$n = scg_gw_pair_of($s, $active);
+	$pairs = scg_gw_pairs($s);
+	return ($n !== null && isset($pairs[$n])) ? array($pairs[$n]['down'], $pairs[$n]['up']) : null;
+}
+
+/*
+ * Pruefung im Modus "gateway": Limiter je Gateway, follow, Tags.
+ * Haengt Fehler an $errors an; Rueckgabe = Zahl der Gateways mit eigenen Limitern.
+ */
+function scg_validate_gw($s, &$errors) {
+	$pipes = scg_pipes();
+	$gws = scg_gateways();
+	$groups = scg_gateway_groups();
+	$asdown = array();
+	$asup = array();
+	$owned = 0;
+	foreach ((array)($s['gw'] ?? array()) as $name => $c) {
+		if (!is_array($c) || !isset($gws[$name])) {
+			/* Gateway gibt es nicht (mehr): Eintrag bleibt, wird nicht benutzt */
+			continue;
+		}
+		$f = (string)($c['follow'] ?? '');
+		if ($f !== '') {
+			if ($gws[$name]['kind'] != 'vpn') {
+				$errors[] = scg_t('%s: only VPN gateways can follow a gateway group.', $name);
+			} elseif (!isset($groups[$f])) {
+				$errors[] = scg_t('%s: gateway group "%s" does not exist.', $name, $f);
+			}
+			continue;
+		}
+		$d = (string)($c['down'] ?? '');
+		$u = (string)($c['up'] ?? '');
+		if (($d === '') != ($u === '')) {
+			$errors[] = scg_t('%s: select a download and an upload limiter, or none.', $name);
+			continue;
+		}
+		if ($d === '') {
+			continue;
+		}
+		$ok = true;
+		foreach (array_unique(array($d, $u)) as $p) {
+			if (!isset($pipes[$p])) {
+				$errors[] = scg_t('%s: limiter "%s" does not exist.', $name, $p);
+				$ok = false;
+			}
+		}
+		if ($d === $u) {
+			$errors[] = scg_t('%s: download and upload limiter must be different.', $name);
+			$ok = false;
+		}
+		if ($ok) {
+			$owned++;
+			$asdown[$d] = true;
+			$asup[$u] = true;
+		}
+	}
+	foreach (array_keys(array_intersect_key($asdown, $asup)) as $p) {
+		$errors[] = scg_t('Limiter "%s" is used for download on one gateway and for upload on another.', $p);
+	}
+	if ($owned == 0) {
+		$errors[] = scg_t('Queues per gateway: assign a download and an upload limiter to at least one gateway.');
+	}
+	$tags = array();
+	foreach ((array)($s['vlans'] ?? array()) as $v) {
+		if (empty($v['enable'])) {
+			continue;
+		}
+		$t = (string)($v['tag'] ?? '');
+		if (!preg_match('/^[A-Za-z0-9]{1,10}$/', $t)) {
+			$errors[] = scg_t('Tag for %s must be 1-10 characters [A-Za-z0-9].', $v['if']);
+		} elseif (isset($tags[strtolower($t)])) {
+			$errors[] = scg_t('Tag "%s" is used twice.', $t);
+		}
+		$tags[strtolower($t)] = true;
+	}
+	return $owned;
 }

@@ -138,6 +138,25 @@ History of changes: `CHANGELOG.md`.
   1/s; reflectors and latency probes pause. Gateway-group members count as
   WAN (`scg_gwgroup_ifaces`); gateways for static routes on internal
   interfaces do not.
+- **Queues per gateway, Autorate (0.7.0, issue #22):** pfSense decides
+  which gateway is used; the toolkit follows. `run` in mode `gateway` is a
+  parent (`scg_ar_run_parent`) that starts one child per
+  `scg_ar_gw_controllers()` entry (`shaperclassgen_autorate.php gw <name>
+  <ppid>`, `scg_ar_loop` fixed to that gateway), restarts dead children,
+  runs the VPN follow refresh and writes the main status (primary child's
+  status + `multi`, `primary`, `gws`). Children: own files via
+  `scg_ar_gw_path` (status, memory, history, reflector selection), raw
+  socket bound to the gateway interface address (pfSense's route-to for
+  traffic from the firewall's own WAN address sends it out of that WAN),
+  replies filtered by destination, ICMP id base `(pid*64)&0xffff`,
+  `gwstate` control (carries traffic) / idle / sleeping / down / paused;
+  latency probes only in the primary child (default route). Children exit
+  and restore their limiters when the parent is gone.
+- **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
+  latency (and timestamp upload base) of every target per line (`gw:<name>`
+  in gateway mode, `main` / `fo:<if>` in single mode; memory file key
+  `refl_line`). A line without saved values learns them from its first
+  samples.
 - **Service config re-read:** the long-running service re-reads the config
   with `scg_cfg_reload()` (`config_read_file(true, false)` on 2.7+;
   `parse_config()` does not exist on 2.9) when `config.xml` changes or when

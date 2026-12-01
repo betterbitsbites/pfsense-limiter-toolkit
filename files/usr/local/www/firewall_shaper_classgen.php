@@ -38,6 +38,10 @@ $pipes = scg_pipes();
 $presets = scg_prio_presets();
 $s = scg_load_settings();
 $classes = scg_classes($s);
+$gateways = scg_gateways();
+$gwgroups = scg_gateway_groups();
+$gwstatus = scg_gw_status();
+$gwgroupifs = scg_gwgroup_ifaces();
 
 /* Rows for all local interfaces */
 $vrows = array();
@@ -51,7 +55,7 @@ foreach ($ifaces as $if => $descr) {
 	if (!isset($vrows[$if])) {
 		$vrows[$if] = array(
 			'if' => $if, 'enable' => false,
-			'tag' => substr(preg_replace('/[^A-Za-z0-9]/', '', strtoupper($descr)), 0, 10),
+			'tag' => scg_tag_suggest($descr),
 			'prio' => 'mid', 'factor' => 0.5,
 			'down' => $pipenames[0] ?? '', 'up' => $pipenames[1] ?? ($pipenames[0] ?? ''),
 		);
@@ -69,8 +73,22 @@ if ($_POST) {
 		scg_remove_all($msgs);
 		$pipes = scg_pipes();
 	} else {
+		/* Shaping-Modus: 'single' (ein Limiter-Paar je Interface) oder 'gateway' (Queues je Gateway) */
+		$oldmode = (($s['mode'] ?? 'single') === 'gateway') ? 'gateway' : 'single';
+		$newmode = in_array($_POST['mode'] ?? '', array('single', 'gateway'), true) ? $_POST['mode'] : $oldmode;
+		$modeswitched = ($newmode !== $oldmode);
+		$s['mode'] = $newmode;
 		$vl = array();
 		foreach ($ifaces as $if => $descr) {
+			if (!isset($_POST['vl_tag'][$if])) {
+				/* Zeile nicht angezeigt (Modus gateway: WAN-Mitglied einer Gateway-Gruppe): unveraendert, aber aus */
+				$v = $vrows[$if];
+				if ($newmode == 'gateway' && in_array($if, $gwgroupifs, true)) {
+					$v['enable'] = false;
+				}
+				$vl[] = $v;
+				continue;
+			}
 			$prio = $_POST['vl_prio'][$if] ?? 'mid';
 			$factor = isset($presets[$prio]) ? $presets[$prio] : floatval(str_replace(',', '.', $_POST['vl_factor'][$if] ?? '0.5'));
 			$vl[] = array(
@@ -82,8 +100,26 @@ if ($_POST) {
 				'down' => $_POST['vl_down'][$if] ?? '',
 				'up' => $_POST['vl_up'][$if] ?? '',
 			);
+			if ($newmode == 'gateway' && in_array($if, $gwgroupifs, true)) {
+				$vl[count($vl) - 1]['enable'] = false;
+			}
 		}
 		$s['vlans'] = $vl;
+		if (isset($_POST['gw_present'])) {
+			$s['gw'] = scg_gw_parse_post($s, $_POST);
+		}
+		/* Erster Wechsel auf "gateway": Limiter je Gateway vorbelegen (scg_gw_prefill, Part A) */
+		if ($modeswitched && $newmode == 'gateway' && function_exists('scg_gw_prefill')) {
+			$gwset = false;
+			foreach ((array)$s['gw'] as $c) {
+				if (is_array($c) && (($c['down'] ?? '') !== '' || ($c['up'] ?? '') !== '' || ($c['follow'] ?? '') !== '')) {
+					$gwset = true;
+				}
+			}
+			if (!$gwset) {
+				$s['gw'] = scg_gw_prefill($s);
+			}
+		}
 		foreach ($classes as $c => $d) {
 			$s['classes'][$c] = array(
 				'weight' => trim($_POST['cl_weight'][$c] ?? $d['weight']),
@@ -124,12 +160,31 @@ if ($_POST) {
 		}
 
 		$active = scg_validate($s, $input_errors);
+		$gwerrors = array();
+		if ($newmode == 'gateway') {
+			scg_validate_gw($s, $gwerrors);
+		}
+		/* Beim Moduswechsel wird trotzdem gespeichert, damit die Gateway-Tabelle erscheint */
+		if (!$modeswitched || $act == 'preview') {
+			$input_errors = array_merge($input_errors, $gwerrors);
+			$gwerrors = array();
+		}
+		$input_errors = array_values(array_unique($input_errors));
 
 		if (!$input_errors) {
-			if ($switched && $act != 'preview') {
+			if (($switched || $modeswitched) && $act != 'preview') {
 				scg_store_settings($s);
-				write_config("ShaperClassGen: class scheme changed to " . $newscheme);
-				$msgs[] = scg_t('Class scheme changed. Classes and application assignments were converted automatically; check them below, then click "Generate / Update". Nothing has been generated yet.');
+				if ($switched) {
+					write_config("ShaperClassGen: class scheme changed to " . $newscheme);
+					$msgs[] = scg_t('Class scheme changed. Classes and application assignments were converted automatically; check them below, then click "Generate / Update". Nothing has been generated yet.');
+				}
+				if ($modeswitched) {
+					write_config("ShaperClassGen: shaping mode changed to " . $newmode);
+					$msgs[] = scg_t('Shaping mode changed. Check the settings below, then click "Generate / Update" and reset the firewall states once (Diagnostics > States > Reset States). Nothing has been generated yet.');
+					foreach (array_unique($gwerrors) as $e) {
+						$msgs[] = $e;
+					}
+				}
 			} elseif ($act == 'generate') {
 				if ($active == 0) {
 					$input_errors[] = scg_t('Enable at least one interface.');
@@ -162,6 +217,9 @@ foreach ($msgs as $m) {
 
 scg_tabs('classgen');
 $simple = (scg_scheme($s) == 'simple');
+$gwmode = (($s['mode'] ?? 'single') === 'gateway');
+/* Im Modus "gateway" keine WAN-Mitglieder von Gateway-Gruppen als Interface anbieten */
+$ifshown = $gwmode ? array_diff_key($ifaces, array_flip($gwgroupifs)) : $ifaces;
 
 if (empty($pipes)) {
 	print_info_box(scg_t('No limiters exist yet. First create one download and one upload limiter under Firewall &gt; Traffic Shaper &gt; Limiters (scheduler WF2Q+).'), 'warning', false);
@@ -172,6 +230,23 @@ function pipe_select($name, $sel, $pipes) {
 	$o .= '<option value="">-</option>';
 	foreach ($pipes as $pn => $pd) {
 		$o .= '<option value="' . h($pn) . '"' . ($pn === $sel ? ' selected' : '') . '>' . h($pn) . ($pd['bw'] ? ' (' . h($pd['bw']) . ')' : '') . '</option>';
+	}
+	return $o . '</select>';
+}
+
+/* Limiter-Auswahl je Gateway; $follow = Gruppe => Text "now: down / up" (nur VPN, im Download-Feld) */
+function gw_pipe_select($name, $sel, $pipes, $follow = array(), $selfollow = '') {
+	$o = '<select class="form-control scg-gwsel" name="' . h($name) . '">';
+	$o .= '<option value="">' . h(scg_t('– not shaped –')) . '</option>';
+	foreach ($pipes as $pn => $pd) {
+		$o .= '<option value="' . h($pn) . '"' . ($selfollow === '' && $pn === $sel ? ' selected' : '') . '>' . h($pn) . ($pd['bw'] ? ' (' . h($pd['bw']) . ')' : '') . '</option>';
+	}
+	if ($follow) {
+		$o .= '<optgroup label="' . h(scg_t('Follow a gateway group')) . '">';
+		foreach ($follow as $grp => $now) {
+			$o .= '<option value="' . h('follow:' . $grp) . '" data-now="' . h($now) . '"' . ($selfollow === $grp ? ' selected' : '') . '>' . h(scg_t('follows the WAN of the tunnel (%s)', $grp)) . '</option>';
+		}
+		$o .= '</optgroup>';
 	}
 	return $o . '</select>';
 }
@@ -227,7 +302,7 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 					$dst = (isset($r['destination']['not']) ? '!' : '') . $r['destination']['address'] . (isset($r['destination']['port']) ? ':' . $r['destination']['port'] : '');
 				}
 				$rif = implode(', ', array_map(function ($x) use ($allifs) { return $allifs[$x] ?? $x; }, explode(',', $r['interface'])));
-				$proto = ($r['protocol'] ?? 'any') . ' ' . $r['ipprotocol'] . (($r['direction'] ?? 'in') == 'out' ? ' out' : '') . (!empty($r['dscp']) ? ' tos ' . $r['dscp'] : '');
+				$proto = ($r['protocol'] ?? 'any') . ' ' . $r['ipprotocol'] . (($r['direction'] ?? 'in') == 'out' ? ' out' : '') . (!empty($r['dscp']) ? ' tos ' . $r['dscp'] : '') . (!empty($r['tagged']) ? ' tagged ' . $r['tagged'] : '') . (!empty($r['tag']) ? ' tag ' . $r['tag'] : '');
 			?>
 				<tr><td><?=h($rif)?></td><td><?=h($proto)?></td><td><?=h($src)?></td><td><?=h($dst)?></td><td><?=h($r['dnpipe'])?></td><td><?=h($r['pdnpipe'])?></td><td><?=h($r['descr'])?></td></tr>
 			<?php endforeach; ?>
@@ -241,33 +316,123 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 <form method="post" action="firewall_shaper_classgen.php">
 
 <div class="panel panel-default">
+	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('Shaping mode')?></h2></div>
+	<div class="panel-body">
+		<div class="radio" style="margin-top:0"><label><input type="radio" name="mode" value="single" class="scg-mode" <?=!$gwmode ? 'checked' : ''?>> <?=scg_t('One limiter pair for all interfaces (as before)')?></label></div>
+		<div class="radio"><label><input type="radio" name="mode" value="gateway" class="scg-mode" <?=$gwmode ? 'checked' : ''?>> <?=scg_t('Queues per gateway')?> <span class="label label-warning"><?=scg_t('test')?></span></label></div>
+		<span class="help-block"><?=scg_t('With queues per gateway, the interface rules only mark the traffic with interface and class. Each gateway interface puts marked traffic into the queues of the limiters assigned below, so the queue follows the line a connection actually leaves through (failover, load balancing, VPN). Switching the mode needs one state reset after "Generate / Update".')?></span>
+	</div>
+</div>
+
+<?php if ($gwmode):
+	/* Text "now: <down> / <up>" je Gateway-Gruppe fuer VPN-Gateways, die der Gruppe folgen */
+	$grpnow = array();
+	foreach ($gwgroups as $grp => $members) {
+		$fn = scg_gw_follow_now($s, $grp, $gwstatus);
+		$grpnow[$grp] = scg_t('now: %s', $fn ? $fn[0] . ' / ' . $fn[1] : scg_t('not shaped'));
+	}
+?>
+<div class="panel panel-default">
+	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('Limiters per gateway')?></h2></div>
+	<div class="panel-body">
+		<input type="hidden" name="gw_present" value="1">
+		<?php if (!$gateways): ?>
+			<p class="text-warning"><?=scg_t('No gateways found (System > Routing > Gateways).')?></p>
+		<?php else: ?>
+		<table class="table table-condensed table-striped">
+			<thead><tr><th>Gateway</th><th>Interface</th><th><?=scg_t('Type')?></th><th><?=scg_t('Download limiter')?></th><th><?=scg_t('Upload limiter')?></th><th><?=scg_t('Limited data volume')?></th><th>Status</th></tr></thead>
+			<tbody>
+			<?php foreach ($gateways as $gname => $g):
+				$c = is_array($s['gw'][$gname] ?? null) ? $s['gw'][$gname] : array();
+				$isvpn = ($g['kind'] == 'vpn');
+				$fol = $isvpn ? (string)($c['follow'] ?? '') : '';
+				$st = $gwstatus[$gname] ?? 'unknown';
+				$stl = array();
+				$stl[] = $st == 'online' ? '<span class="text-success">' . h(scg_t('online')) . '</span>'
+					: ($st == 'down' ? '<span class="scg-hot">' . h(scg_t('down')) . '</span>' : '<span class="text-muted">' . h(scg_t('unknown')) . '</span>');
+				foreach ($gwgroups as $grp => $members) {
+					if (isset($members[$gname])) {
+						$stl[] = scg_gw_group_active($grp, $gwstatus) === $gname ? h(scg_t('active in %s', $grp)) : h(scg_t('standby in %s (tier %s)', $grp, $members[$gname]));
+					}
+				}
+			?>
+				<tr>
+					<td><b><?=h($gname)?></b><?=!empty($g['default']) ? ' <small class="text-muted">(' . h(scg_t('default')) . ')</small>' : ''?></td>
+					<td><?=h($g['descr'])?> <small class="text-muted">(<?=h($g['real'])?>)</small></td>
+					<td><?=$isvpn ? 'VPN' : 'WAN'?></td>
+					<td><?=gw_pipe_select("gw_down[{$gname}]", $c['down'] ?? '', $pipes, $isvpn ? $grpnow : array(), $fol)?></td>
+					<td><span class="scg-gwup"<?=$fol !== '' ? ' style="display:none"' : ''?>><?=gw_pipe_select("gw_up[{$gname}]", $c['up'] ?? '', $pipes)?></span>
+						<span class="scg-gwnow text-muted"<?=$fol === '' ? ' style="display:none"' : ''?>><?=$fol !== '' ? h($grpnow[$fol] ?? '') : ''?></span></td>
+					<td><?php if (!$isvpn): ?><input type="checkbox" name="gw_cap[<?=h($gname)?>]" value="1" <?=!empty($c['cap']) ? 'checked' : ''?>><?php else: ?>&ndash;<?php endif; ?></td>
+					<td><?=implode('<br>', $stl)?></td>
+				</tr>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php endif; ?>
+		<p><b><?=scg_t('Gateway groups')?></b><br>
+		<?php if (!$gwgroups): ?>
+			<span class="text-muted"><?=scg_t('none')?></span>
+		<?php endif; ?>
+		<?php foreach ($gwgroups as $grp => $members): $ga = scg_gw_group_active($grp, $gwstatus); ?>
+			<?=h($grp)?>: <?=implode(' &middot; ', array_map(function ($m, $t) { return h(scg_t('%s (tier %s)', $m, $t)); }, array_keys($members), $members))?>
+			&ndash; <?=h(scg_t('active: %s', $ga ?? scg_t('none')))?><br>
+		<?php endforeach; ?></p>
+		<span class="help-block"><?=scg_t('Gateways with the same two limiters share them (e.g. a VPN tunnel that runs over the same line as the WAN). A VPN gateway can instead follow a gateway group: its traffic then uses the limiters of the group member that is currently active, and the rules are updated automatically when the group switches. Gateways without limiters are not shaped.')?>
+		<?=scg_t('Limited data volume (e.g. LTE/5G with a data plan): Autorate pings such a line only with the echo targets, once per second and not at all while the line is idle; no reflectors, no latency probes and no scheduled speed test.')?></span>
+	</div>
+</div>
+<?php endif; ?>
+
+<div class="panel panel-default">
 	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('1. Framework: interfaces and limiters')?></h2></div>
 	<div class="panel-body">
+		<?php if ($gwmode): ?>
+		<p class="help-block"><?=scg_t('For every enabled interface, %d child queues are created under the limiters of every gateway (see "Limiters per gateway"). Queue weight = class weight &times; priority factor (1&ndash;100). The limiters must use the <b>WF2Q+</b> scheduler. Interfaces of gateway group members are not offered.', count($classes))?></p>
+		<?php else: ?>
 		<p class="help-block"><?=scg_t('For every enabled interface, %d child queues are created under the selected download and upload limiter. Queue weight = class weight &times; priority factor (1&ndash;100). The limiter must use the <b>WF2Q+</b> scheduler. If only one interface is active, it still gets the full bandwidth.', count($classes))?></p>
+		<?php endif; ?>
 		<?=scg_limiter_hint_html()?>
 		<table class="table table-condensed table-striped">
-			<thead><tr><th><?=scg_t('Active')?></th><th>Interface</th><th><?=scg_t('Tag')?></th><th><?=scg_t('Priority')?></th><th><?=scg_t('Factor (for "Custom")')?></th><th><?=scg_t('Download limiter')?></th><th><?=scg_t('Upload limiter')?></th></tr></thead>
+			<thead><tr><th><?=scg_t('Active')?></th><th>Interface</th><th><?=scg_t('Tag')?></th><th><?=scg_t('Priority')?></th><th><?=scg_t('Factor (for "Custom")')?></th><?php if ($gwmode): ?><th><?=scg_t('Limiters')?></th><?php else: ?><th><?=scg_t('Download limiter')?></th><th><?=scg_t('Upload limiter')?></th><?php endif; ?></tr></thead>
 			<tbody>
-			<?php foreach ($ifaces as $if => $descr): $v = $vrows[$if]; ?>
+			<?php foreach ($ifshown as $if => $descr): $v = $vrows[$if];
+				$vtag = (string)($v['tag'] ?? '');
+				if ($gwmode && $vtag === '') {
+					$vtag = scg_tag_suggest($descr);
+				}
+			?>
 				<tr>
 					<td><input type="checkbox" name="vl_enable[<?=h($if)?>]" value="1" <?=!empty($v['enable']) ? 'checked' : ''?>></td>
 					<td><?=h($descr)?> <small class="text-muted">(<?=h($if)?>)</small></td>
-					<td><input class="form-control" type="text" maxlength="10" name="vl_tag[<?=h($if)?>]" value="<?=h($v['tag'])?>"></td>
+					<td><input class="form-control" type="text" maxlength="10" name="vl_tag[<?=h($if)?>]" placeholder="<?=h(scg_tag_suggest($descr))?>" value="<?=h($vtag)?>"></td>
 					<td><select class="form-control" name="vl_prio[<?=h($if)?>]">
 						<?php foreach (array('high' => scg_t('High (1.0)'), 'mid' => scg_t('Medium (0.5)'), 'low' => scg_t('Low (0.2)'), 'custom' => scg_t('Custom')) as $pk => $pl): ?>
 							<option value="<?=$pk?>" <?=($v['prio'] ?? 'mid') == $pk ? 'selected' : ''?>><?=$pl?></option>
 						<?php endforeach; ?>
 					</select></td>
 					<td><input class="form-control" type="text" name="vl_factor[<?=h($if)?>]" value="<?=h($v['factor'])?>"></td>
+					<?php if ($gwmode): ?>
+					<td class="text-muted"><?=scg_t('by gateway')?>
+						<input type="hidden" name="vl_down[<?=h($if)?>]" value="<?=h($v['down'] ?? '')?>">
+						<input type="hidden" name="vl_up[<?=h($if)?>]" value="<?=h($v['up'] ?? '')?>"></td>
+					<?php else: ?>
 					<td><?=pipe_select("vl_down[{$if}]", $v['down'] ?? '', $pipes)?></td>
 					<td><?=pipe_select("vl_up[{$if}]", $v['up'] ?? '', $pipes)?></td>
+					<?php endif; ?>
 				</tr>
 			<?php endforeach; ?>
 			</tbody>
 		</table>
 		<?php if ($pipes):
 			$usedp = array();
-			foreach ($vrows as $vr) {
+			foreach ($gwmode ? (array)$s['gw'] : array() as $gc) {
+				if (is_array($gc)) {
+					$usedp[$gc['down'] ?? ''] = true;
+					$usedp[$gc['up'] ?? ''] = true;
+				}
+			}
+			foreach ($gwmode ? array() : $vrows as $vr) {
 				if (!empty($vr['enable'])) {
 					$usedp[$vr['down'] ?? ''] = true;
 					$usedp[$vr['up'] ?? ''] = true;
@@ -517,6 +682,24 @@ events.push(function() {
 		} else {
 			$(this).val(<?=json_encode(scg_scheme($s))?>);
 		}
+	});
+
+	/* Shaping-Modus wechseln: sofort speichern, damit die passende Tabelle erscheint */
+	$('.scg-mode').on('change', function() {
+		if (confirm(<?=json_encode(scg_t('Switch the shaping mode? The setting is saved; nothing is generated until you click "Generate / Update". Afterwards reset the firewall states once.'))?>)) {
+			$('#scg_act').val('save');
+			this.form.submit();
+		} else {
+			$('.scg-mode[value="' + <?=json_encode($gwmode ? 'gateway' : 'single')?> + '"]').prop('checked', true);
+		}
+	});
+
+	/* VPN-Gateway folgt einer Gruppe: Upload-Auswahl durch "now: ..." ersetzen */
+	$('select.scg-gwsel[name^="gw_down["]').on('change', function() {
+		var opt = $(this).find('option:selected'), row = $(this).closest('tr');
+		var fol = String($(this).val()).indexOf('follow:') === 0;
+		row.find('.scg-gwup').toggle(!fol);
+		row.find('.scg-gwnow').text(fol ? opt.data('now') : '').toggle(fol);
 	});
 
 	/* Bulk actions for other applications */

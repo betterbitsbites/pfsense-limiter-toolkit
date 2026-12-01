@@ -9,6 +9,6 @@ for t in "$T"/php/[!_]*.php; do
 	echo "== $(basename "$t")"
 	out=$(cd "$T/.work" && SCG_W="$T/.work" php "$t" 2>&1)
 	echo "$out"
-	if echo "$out" | grep -qE "PHP (Fatal|Warning|Notice)|FAIL"; then echo "FAILED: $t"; exit 1; fi
+	if echo "$out" | grep -qE "PHP (Fatal|Warning|Notice|Parse)|Parse error|FAIL"; then echo "FAILED: $t"; exit 1; fi
 done
 echo "all tests passed"

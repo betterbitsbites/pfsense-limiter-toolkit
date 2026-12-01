@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.6.26)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.0)
 
 [English](README.md) · Deutsch
 
@@ -201,6 +201,23 @@ Klassengewichte wirken so auch auf der langsameren Leitung; ohne Werte
 pausiert die Regelung. Während des Failovers pingt er nur die Echo-Ziele,
 einmal pro Sekunde (Datenvolumen); Reflektoren und Latenz-Proben pausieren.
 Mitglieder von Gateway-Gruppen zählen in Limiter Live als WAN.
+
+**Queues je Gateway (mehrere Leitungen gleichzeitig).** Im Klassen-Generator
+ordnet *Shaping-Modus > Queues per gateway* jedem Gateway (System > Routing)
+ein Download-/Upload-Limiter-Paar zu statt den Interfaces. Die
+Interface-Regeln markieren den Verkehr nur mit Interface und Klasse (pf-Tag);
+auf jedem Gateway-Interface legen Floating-Regeln ihn in die Klassen-Queues
+dieses Gateways (`D<n>_/U<n>_<Kürzel>_<Klasse>`). Die Queue folgt der Leitung,
+über die eine Verbindung wirklich hinausgeht – bei Failover, Lastverteilung
+oder Policy Routing. pfSense entscheidet, welches Gateway genutzt wird; das
+Toolkit folgt nur dem Verkehr. Autorate läuft dann mit einem Prozess je
+Limiter-Paar, jeweils mit eigenem Minimum/Basiswert (Maximum = Bandbreite des
+Limiters), gelernter Basis, Verlauf und Reflektor-Auswahl, und pingt von der
+eigenen WAN-Adresse. Jedes Gateway mit Verkehr wird geregelt, auch mehrere
+gleichzeitig. Ein VPN-Gateway kann einer Gateway-Gruppe folgen (OpenVPN-Client
+über eine Failover-Gruppe). Gateways mit *Begrenztes Datenvolumen* werden nur
+mit den Echo-Zielen gepingt, einmal pro Sekunde, im Leerlauf gar nicht. Der
+Moduswechsel braucht einmal einen State-Reset.
 
 **Ping-Art ICMP-Timestamp (je Richtung).** Ein Echo-Ping misst nur Hin- und
 Rückweg zusammen; bei Stau weiß Autorate nicht, welche Richtung voll ist, und

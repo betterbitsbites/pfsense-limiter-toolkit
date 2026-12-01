@@ -1,7 +1,8 @@
 <?php
 /*
  * shaperclassgen_autorate.php - Autorate-Dienst
- * Aufruf: php -f shaperclassgen_autorate.php [run|restore|enabled|select [list]|probe <ip> [ts|echo] [n] [ms]]
+ * Aufruf: php -f shaperclassgen_autorate.php [run|restore|enabled|select [list] [gw <Gateway>]|
+ *         probe <ip> [ts|echo] [n] [ms] [Absenderadresse]|gw <Gateway> <PID des Elternprozesses>]
  * Licensed under the Apache License, Version 2.0
  */
 /* Waehrend eines Paket-Updates fehlen die Bibliotheken kurz: dann still beenden */
@@ -21,14 +22,24 @@ switch ($cmd) {
 		$a = scg_ar_settings();
 		/* Dienst laeuft bei Regelung oder reiner Latenzmessung */
 		exit((empty($a['enable']) && empty($a['monitor'])) ? 1 : 0);
+	case 'gw':
+		/* Modus "gateway": Prozess eines Gateways, gestartet vom Dienst (Elternprozess) */
+		exit(scg_ar_run_gw((string)($argv[2] ?? ''), intval($argv[3] ?? 0)));
 	case 'select':
-		/* ICMP-Timestamp-Reflektoren auswaehlen ("select list" = Liste neu laden) */
-		$r = scg_ts_select(($argv[2] ?? '') === 'list');
+		/*
+		 * ICMP-Timestamp-Reflektoren auswaehlen ("select list" = Liste neu laden;
+		 * "gw <Gateway>" = Auswahl fuer dieses Gateway im Modus "gateway")
+		 */
+		$args = array_slice($argv, 2);
+		$list = in_array('list', $args, true);
+		$k = array_search('gw', $args, true);
+		$want = ($k !== false && isset($args[$k + 1])) ? (string)$args[$k + 1] : null;
+		$r = scg_ts_select($list, $want);
 		if ($r === null) {
 			echo "selection already running\n";
 			exit(0);
 		}
-		echo "country " . ($r['country'] ?: '-') . " (" . ($r['src'] ?: '-') . "), tested {$r['tested']}, answered {$r['answered']}" .
+		echo (isset($r['gw']) ? "gateway {$r['gw']} (pings from " . ($r['bind'] ?? '-') . "), " : '') . "country " . ($r['country'] ?: '-') . " (" . ($r['src'] ?: '-') . "), tested {$r['tested']}, answered {$r['answered']}" .
 			($r['err'] ? ", error: {$r['err']}" : '') . "\n";
 		foreach ($r['chosen'] as $c) {
 			echo "  {$c['ip']}  {$c['rtt']} ms  {$c['descr']} {$c['city']}\n";
@@ -37,17 +48,18 @@ switch ($cmd) {
 	case 'probe':
 		/*
 		 * Diagnose: gleicher Pinger wie der Dienst, eigener Prozess, ein Ziel.
-		 * probe <ip> [ts|echo] [Anzahl] [Abstand ms]
+		 * probe <ip> [ts|echo] [Anzahl] [Abstand ms] [Absenderadresse]
 		 */
 		$ip = $argv[2] ?? '';
 		$kind = ($argv[3] ?? 'ts') === 'echo' ? 'echo' : 'ts';
 		$n = max(1, intval($argv[4] ?? 100));
 		$iv = max(10, intval($argv[5] ?? 200)) / 1000;
-		if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-			echo "usage: probe <ipv4> [ts|echo] [count] [interval ms]\n";
+		$src = isset($argv[6]) ? (string)$argv[6] : null;
+		if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || ($src !== null && !filter_var($src, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))) {
+			echo "usage: probe <ipv4> [ts|echo] [count] [interval ms] [source ipv4]\n";
 			exit(2);
 		}
-		$p = new SCGPingerSocket();
+		$p = new SCGPingerSocket($src);
 		if (!$p->ok) {
 			echo "pinger: {$p->err}\n";
 			exit(1);
@@ -88,6 +100,9 @@ switch ($cmd) {
 	case 'restore':
 		scg_ar_restore();
 		@unlink(SCG_AR_STATUS);
+		foreach (scg_ar_gw_status_files() as $f) {
+			@unlink($f);
+		}
 		exit(0);
 	default:
 		exit(scg_ar_run());

@@ -368,8 +368,21 @@ function scg_st_run($manual = false, $exclusive = false) {
 
 	/* Safety: only when the default route goes through the selected WAN */
 	$def = scg_st_default_iface();
-	if (!$real || $def !== $real) {
-		$r['skipped'] = $real ? scg_t('default route via %s instead of %s', (string)$def, $real) : scg_t('no WAN found');
+	/* Queues per gateway: never on a gateway with limited data volume */
+	$capgw = null;
+	if ($real && function_exists('scg_gw_cap')) {
+		$s = scg_load_settings();
+		if (($s['mode'] ?? 'single') === 'gateway') {
+			foreach (scg_gateways() as $gname => $g) {
+				if ($g['real'] === $real && scg_gw_cap($s, $gname)) {
+					$capgw = $gname;
+				}
+			}
+		}
+	}
+	if (!$real || $def !== $real || $capgw !== null) {
+		$r['skipped'] = !$real ? scg_t('no WAN found') : ($capgw !== null ? scg_t('%s has limited data volume', $capgw)
+			: scg_t('default route via %s instead of %s', (string)$def, $real));
 		scg_st_append($r, $a['keepdays']);
 		scg_st_status('done', array('result' => $r));
 		flock($fh, LOCK_UN);
