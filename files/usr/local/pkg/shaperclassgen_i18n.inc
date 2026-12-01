@@ -548,6 +548,8 @@ function scg_dict_de() {
 		'pings sleeping' => 'Pings ruhen',
 		'Gateway of the current connections (policy routing), share of the traffic' => 'Gateway der aktuellen Verbindungen (Policy-Routing), Anteil am Verkehr',
 		'End all connections of this interface; they restart through the current queues' => 'Alle Verbindungen dieses Interfaces beenden; sie starten neu über die aktuellen Queues',
+		'End all connections through this tunnel (the tunnel itself stays up); they restart through the current queues and line' => 'Alle Verbindungen durch diesen Tunnel beenden (der Tunnel selbst bleibt bestehen); sie starten neu über die aktuellen Queues und Leitung',
+		'Reset all connections through the tunnel %s? Running downloads, calls and games through it are interrupted and reconnect through the current queues; the tunnel itself stays up.' => 'Alle Verbindungen durch den Tunnel %s zurücksetzen? Laufende Downloads, Anrufe und Spiele darüber werden unterbrochen und verbinden sich über die aktuellen Queues neu; der Tunnel selbst bleibt bestehen.',
 		'Reset all connections of %s? Running downloads, calls and games of this interface are interrupted and reconnect through the current queues.' => 'Alle Verbindungen von %s zurücksetzen? Laufende Downloads, Anrufe und Spiele dieses Interfaces werden unterbrochen und verbinden sich über die aktuellen Queues neu.',
 		'%s connections ended' => '%s Verbindungen beendet',
 		'ended' => 'beendet',

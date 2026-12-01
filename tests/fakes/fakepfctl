@@ -28,6 +28,12 @@ igb0 udp 203.0.113.7:1194 -> 192.0.2.99:1194       MULTIPLE:MULTIPLE
    age 01:00:00, expires in 00:01:00, 5000:5000 pkts, 4000000:3000000 bytes, rule 123
    id: eeee000000000006 creatorid: 0000abcd
    rule: pass out route-to inet from 203.0.113.7 to any keep state label "descr=let out anything from firewall host itself" ridentifier 2
+igb1.10 tcp 192.0.2.20:443 <- 10.0.2.7:41000       ESTABLISHED:ESTABLISHED
+   age 00:00:20, expires in 23:59:59, 10:20 pkts, 500:9000 bytes, rule 301
+   id: ffff000000000007 creatorid: 0000abcd
+ovpnc1 tcp 10.8.0.2:52000 (10.0.2.7:41000) -> 192.0.2.20:443       ESTABLISHED:ESTABLISHED
+   age 00:00:20, expires in 23:59:59, 10:20 pkts, 500:9000 bytes, rule 124
+   id: ffff000000000008 creatorid: 0000abcd
 S
 ;;
 *) echo "$*" >> "$D/run/pfctl.log" ;;

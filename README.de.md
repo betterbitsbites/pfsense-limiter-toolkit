@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.1)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.2)
 
 [English](README.md) · Deutsch
 
@@ -117,7 +117,9 @@ Knopf an (setzt den Wert sofort und als System Tunable).
   welche Interfaces sie **tragen**.
 - **States zurücksetzen** neben jedem Interface im Panel *Interfaces* beendet
   alle Verbindungen dieses Interfaces; Programme verbinden sich über die
-  aktuellen Queues neu (sinnvoll nach „Generate / Update“).
+  aktuellen Queues neu (sinnvoll nach „Generate / Update“). Bei einem
+  VPN-Tunnel beendet er die Verbindungen durch den Tunnel (samt ihrer States
+  auf der Innenseite); der Tunnel selbst bleibt bestehen.
 - **Verbindungen, die an den Limitern vorbei laufen können** listet nach Rate
   die Verbindungen geshapter Interfaces, die vor dem letzten „Generate /
   Update“ begannen, aus dem Internet gestartete Verbindungen

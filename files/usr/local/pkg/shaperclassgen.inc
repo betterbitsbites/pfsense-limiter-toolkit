@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.1');
+define('SCG_VERSION', '0.7.2');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2275,11 +2275,16 @@ function scg_conn_kill($ids) {
  */
 function scg_if_reset_states($if, $lines = null) {
 	$descr = get_configured_interface_with_descr();
-	if (!isset($descr[$if]) || scg_if_is_wan($if)) {
+	if (!isset($descr[$if])) {
 		return null;
 	}
 	$real = scg_if_real($if);
 	if ($real === '' || !preg_match('/^[A-Za-z0-9_.]+$/', $real)) {
+		return null;
+	}
+	/* VPN-Tunnel (Issue #23) ja, physische WANs nie (das wuerde auch die Tunnel trennen) */
+	$tunnel = scg_if_is_tunnel($real);
+	if (!$tunnel && scg_if_is_wan($if)) {
 		return null;
 	}
 	if ($lines === null) {
@@ -2287,6 +2292,9 @@ function scg_if_reset_states($if, $lines = null) {
 		exec(SCG_PFCTL . ' -vvss 2>/dev/null', $lines);
 	}
 	$states = scg_states_parse($lines);
+	if ($tunnel) {
+		return scg_tunnel_reset_states($real, $states);
+	}
 	$wan = array();
 	foreach (scg_wan_interfaces() as $w) {
 		$wan[scg_if_real($w)] = true;
@@ -2306,6 +2314,41 @@ function scg_if_reset_states($if, $lines = null) {
 		$n++;
 		if ($s['dir'] === 'in' && isset($natpair[$s['right'] . '|' . $s['left']])) {
 			$pairs[] = $natpair[$s['right'] . '|' . $s['left']];
+		}
+	}
+	exec(SCG_PFCTL . ' -i ' . escapeshellarg($real) . ' -Fs 2>&1');
+	return $n + scg_conn_kill(implode(',', $pairs));
+}
+
+/*
+ * VPN-Tunnel zuruecksetzen (Issue #23): alle States des Tunnel-Interfaces
+ * leeren und die zugehoerigen States auf der Innenseite (LAN/VLAN, Richtung
+ * in) beenden, damit die Verbindungen neu ueber die aktuellen Queues und
+ * Leitungen aufgebaut werden. Gegenstueck eines ausgehenden Tunnel-States
+ * (mit NAT: Originalquelle in Klammern) ist der innere State mit derselben
+ * Quelle und demselben Ziel. Der Transport des Tunnels selbst (OpenVPN/
+ * WireGuard per UDP) liegt am physischen WAN und bleibt unberuehrt.
+ */
+function scg_tunnel_reset_states($real, $states) {
+	$inside = array();
+	foreach ($states as $s) {
+		if ($s['dir'] === 'in' && $s['if'] !== $real && !scg_if_is_tunnel($s['if'])) {
+			$inside[$s['right'] . '|' . $s['left']] = $s['id'];
+		}
+	}
+	$pairs = array();
+	$n = 0;
+	foreach ($states as $s) {
+		if ($s['if'] !== $real) {
+			continue;
+		}
+		$n++;
+		if ($s['dir'] === 'out') {
+			$src = $s['lnat'] !== '' ? $s['lnat'] : $s['left'];
+			$k = $src . '|' . $s['right'];
+			if (isset($inside[$k]) && $inside[$k] !== '') {
+				$pairs[] = $inside[$k];
+			}
 		}
 	}
 	exec(SCG_PFCTL . ' -i ' . escapeshellarg($real) . ' -Fs 2>&1');

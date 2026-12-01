@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.1) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.2) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -236,7 +236,9 @@ button that sets it immediately and as a system tunable.
   show which interfaces they **carry**.
 - **Reset states** next to each interface in the Interfaces panel ends all
   connections of that interface; programs reconnect through the current
-  queues (useful after "Generate / Update").
+  queues (useful after "Generate / Update"). On a VPN tunnel it ends the
+  connections through the tunnel (and their inside states); the tunnel itself
+  stays up.
 - **Connections that may bypass the limiters** lists, sorted by rate, the
   connections of shaped interfaces that started before the last
   "Generate / Update", connections started from the internet (port

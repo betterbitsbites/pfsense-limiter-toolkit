@@ -1379,9 +1379,10 @@ events.push(function() {
 				if (!showIdle && idle && g !== 'wan') return;
 				if (g === 'vpn' && !showVpn) return;
 				var typ = g === 'shaped' ? '<span class="label label-success">' + t('shaped') + ' (' + esc(SHAPED[i.if]) + ')</span>' : labels[g];
-				if (g === 'shaped' || g === 'unshaped') {
-					typ += ' <button type="button" class="btn btn-xs btn-default scg-resetif" data-if="' + esc(i.if) + '" data-descr="' + esc(i.descr) + '" title="' +
-						esc(t('End all connections of this interface; they restart through the current queues')) + '"><i class="fa-solid fa-rotate-left"></i> ' + t('Reset states') + '</button>';
+				if (g === 'shaped' || g === 'unshaped' || g === 'vpn') {
+					typ += ' <button type="button" class="btn btn-xs btn-default scg-resetif" data-if="' + esc(i.if) + '" data-descr="' + esc(i.descr) + '" data-vpn="' + (g === 'vpn' ? 1 : 0) + '" title="' +
+						esc(g === 'vpn' ? t('End all connections through this tunnel (the tunnel itself stays up); they restart through the current queues and line')
+							: t('End all connections of this interface; they restart through the current queues')) + '"><i class="fa-solid fa-rotate-left"></i> ' + t('Reset states') + '</button>';
 				}
 				IFNAME[i.real] = i.descr;
 				var via = (g === 'vpn') ? carriesText(i.real) : (g === 'wan' ? '' : viaText(i.real));
@@ -1422,7 +1423,9 @@ events.push(function() {
 	}
 	$(document).on('click', '.scg-resetif', function() {
 		var b = $(this);
-		if (!confirm(t('Reset all connections of %s? Running downloads, calls and games of this interface are interrupted and reconnect through the current queues.', b.data('descr')))) return;
+		var q = b.data('vpn') ? t('Reset all connections through the tunnel %s? Running downloads, calls and games through it are interrupted and reconnect through the current queues; the tunnel itself stays up.', b.data('descr'))
+			: t('Reset all connections of %s? Running downloads, calls and games of this interface are interrupted and reconnect through the current queues.', b.data('descr'));
+		if (!confirm(q)) return;
 		b.prop('disabled', true);
 		postAct({ act: 'resetif', 'if': b.data('if') }).done(function(r) {
 			b.replaceWith('<small class="text-muted">' + (r.error ? esc(r.error) : t('%s connections ended', r.killed)) + '</small>');

@@ -8,7 +8,7 @@ file_put_contents(SCG_APPLIED, (string)(time() - 3600));
 $lines = array();
 exec(SCG_PFCTL . ' -vvss', $lines);
 $st = scg_states_parse($lines);
-check(count($st) == 6 && $st[0]['dir'] === 'in' && $st[1]['lnat'] === '10.0.1.5:40000' && $st[1]['id'] === 'bbbb000000000002/0000abcd', 'pfctl -vvss parsed (' . count($st) . ' states)');
+check(count($st) == 8 && $st[0]['dir'] === 'in' && $st[1]['lnat'] === '10.0.1.5:40000' && $st[1]['id'] === 'bbbb000000000002/0000abcd', 'pfctl -vvss parsed (' . count($st) . ' states)');
 check($st[0]['age'] == 18000 && $st[0]['bytes'] == 2001000 && $st[0]['rule'] === 'Default allow LAN', 'age, bytes and rule description');
 $r = scg_conn_list();
 $g = array();
@@ -31,6 +31,11 @@ check(scg_if_reset_states('lan') === 3, 'reset LAN: 2 LAN states + 1 NAT state a
 $l = (string)@file_get_contents($log);
 check(strpos($l, '-i igb1 -Fs') !== false && strpos($l, 'bbbb000000000002/0000abcd') !== false, 'interface states flushed, NAT state killed');
 check(scg_if_reset_states('wan') === null && scg_if_reset_states('nope') === null, 'WAN and unknown interfaces are refused');
+@unlink($log);
+check(scg_if_reset_states('opt5') === 2, 'reset VPN tunnel: 1 tunnel state + 1 inside state');
+$l = (string)@file_get_contents($log);
+check(strpos($l, '-i ovpnc1 -Fs') !== false && strpos($l, 'ffff000000000007/0000abcd') !== false && strpos($l, '-i igb0') === false &&
+	strpos($l, 'eeee000000000006') === false, 'tunnel states flushed, inside state killed, WAN and tunnel transport untouched');
 
 /* gateway per interface (policy routing) from route-to in the states */
 @unlink(SCG_CONNS_SNAP);

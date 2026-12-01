@@ -127,7 +127,7 @@ History of changes: `CHANGELOG.md`.
   forwards = WAN in-state with rdr, pfSense itself = WAN out-state without
   NAT). Kill by state ID (`pfctl -k id -k <id>/<creatorid>`, both the
   interface state and its WAN/inside pair); reset per interface with
-  `pfctl -i <real> -Fs` plus the WAN NAT pairs. AJAX POSTs send the
+  `pfctl -i <real> -Fs` plus the WAN NAT pairs; on a VPN tunnel the tunnel states plus the paired inside in-states (`scg_tunnel_reset_states`), never a physical WAN. AJAX POSTs send the
   csrf-magic token.
 - **Failover (gateway groups):** the service compares the default-route
   interface (`route -n get default`, every 5 s, 2 equal results) with the

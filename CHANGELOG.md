@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2
+- Limiter Live (issue #23): **Reset states** also for VPN tunnels. It ends
+  all states of the tunnel interface and the matching inside states
+  (LAN/VLAN), so connections restart through the current queues and line.
+  The tunnel's own transport on the physical WAN is not touched; physical
+  WANs still have no button.
+
 ## 0.7.1
 - Autorate (issue #16): the service records why samples are discarded. Each
   processing pause over 20 ms is counted (`stalls` in the status file: count,
