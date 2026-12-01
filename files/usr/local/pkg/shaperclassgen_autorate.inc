@@ -1446,6 +1446,7 @@ class SCGAutorate {
 	private $lineBase = array();
 	private $lineLegacy = false;    /* Gedaechtnisdatei ohne Grundlatenzen je Leitung */
 	public $discarded = 0;        /* wegen Verarbeitungspause verworfene Proben */
+	public $stalls = array('n' => 0, 'max' => 0.0, 'why' => array());  /* Pausen > 20 ms: Anzahl, laengste (ms), groesster Anteil je Abschnitt (Issue #16) */
 	public $source = array('kind' => 'limiter');   /* woher "erreicht" kommt */
 
 	public $learnHold = 10.0;     /* s ohne Stau unter Last, bevor die gelernte Basis steigt */
@@ -2660,7 +2661,7 @@ class SCGAutorate {
 		}
 		return array('t' => microtime(true), 'dirs' => $dirs, 'refl' => $refl, 'bloat' => $this->bloat,
 			'window' => "{$n}/" . count($this->window), 'threshold' => floatval($this->cfg['threshold']),
-			'mode' => $mode, 'err' => $err, 'resets' => $this->resets, 'lastreset' => $this->lastReset, 'discarded' => $this->discarded,
+			'mode' => $mode, 'err' => $err, 'resets' => $this->resets, 'lastreset' => $this->lastReset, 'discarded' => $this->discarded, 'stalls' => $this->stalls,
 			'source' => $this->source, 'pid' => getmypid(), 'control' => $this->control, 'paused' => $this->paused,
 			'hist' => $this->hist, 'rhist' => $this->rhist, 'stats' => $this->stats(),
 			'iflat' => $iflat, 'iflat_class' => $iflat ? $iflat[0]['class'] : '',
@@ -3537,6 +3538,11 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 	scg_ar_long_prune($gwname);
 	$last_rx_end = null;
 	$stall_end = null;
+	/* Zeit je Abschnitt seit dem letzten Empfang (ns), um Verarbeitungspausen zuzuordnen */
+	$phase = array();
+	$pt = function ($k, $t0) use (&$phase) {
+		$phase[$k] = ($phase[$k] ?? 0) + (hrtime(true) - $t0);
+	};
 	$cfg_mtime = null;
 	$cfg_err = false;
 	/* Signal von Anwenden/Limiter-Neuanlage: alles sofort neu einlesen */
@@ -3593,9 +3599,14 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			/* Gateway-Status von pfSense, Standardroute ueber dieses Gateway (primaer: Latenz je Interface) */
 			if ($now >= $gw_next) {
 				$gw_next = $now + 5;
+				$t0 = hrtime(true);
 				$gst = scg_gw_status();
 				$ar->gwonline = scg_ar_gw_online($ar->gwList, $gst);
-				$prim = scg_ar_gw_primary(array($gwname => $gw_entry), $sset, scg_ar_default_iface(), $gst) === $gwname;
+				$pt('gwstatus', $t0);
+				$t0 = hrtime(true);
+				$defif = scg_ar_default_iface();
+				$pt('route', $t0);
+				$prim = scg_ar_gw_primary(array($gwname => $gw_entry), $sset, $defif, $gst) === $gwname;
 				if ($prim !== $ar->primary) {
 					$ar->primary = $prim;
 					$latsig = null;
@@ -3646,6 +3657,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 				$next_resolve = 0;
 			}
 		}
+		$t_res = hrtime(true);
 		if ($now >= $next_resolve) {
 			/*
 			 * Konfiguration nur neu einlesen, wenn config.xml sich geaendert hat
@@ -3876,9 +3888,20 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 		 * Antworten im Socket gewartet haben. Betroffen sind nur Pings, die
 		 * vor dem Ende dieser Pause gesendet wurden; die werden verworfen.
 		 */
+		$pt('resolve', $t_res);
 		$busy_end = hrtime(true);
 		if ($last_rx_end !== null && $busy_end - $last_rx_end > 20e6) {
 			$stall_end = $busy_end;
+			/* Zuordnung: groesster gemessener Abschnitt; deckt er weniger als die Haelfte, war der Prozess nicht dran (CPU/VM) */
+			$gap = $busy_end - $last_rx_end;
+			arsort($phase);
+			$why = key($phase);
+			if ($why === null || current($phase) < $gap / 2) {
+				$why = 'other';
+			}
+			$ar->stalls['n']++;
+			$ar->stalls['max'] = max($ar->stalls['max'], round($gap / 1e6, 1));
+			$ar->stalls['why'][$why] = ($ar->stalls['why'][$why] ?? 0) + 1;
 		}
 		/*
 		 * Datenvolumen, Leitung im Leerlauf: keine Pings (Durchsatz kommt von den
@@ -3929,6 +3952,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			}
 		}
 		$last_rx_end = hrtime(true);
+		$phase = array();
 		foreach ($pinger->expire(SCG_AR_TIMEOUT_MS) as $l) {
 			if ($l[1] == 0) {
 				$ar->onLost($l[0], microtime(true));
@@ -3937,6 +3961,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			}
 		}
 		$now = microtime(true);
+		$t_tick = hrtime(true);
 		if ($now >= $next_tick) {
 			clearstatcache(true, SCG_AR_RELOAD);
 			$smt = @filemtime(SCG_AR_RELOAD);
@@ -3960,12 +3985,15 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 					scg_st_unsqueeze();
 				}
 			}
+			$t0 = hrtime(true);
 			$out = array();
 			exec('/sbin/dnctl sched show 2>/dev/null', $out);
 			$sched = scg_dn_parse_pipes($out);
 			$out = array();
 			exec('/sbin/dnctl pipe show 2>/dev/null', $out);
 			$pipe = scg_dn_parse_pipes($out);
+			$pt('dnctl', $t0);
+			$t_tick += hrtime(true) - $t0;
 			$pipes = array();
 			foreach ($ar->dirs as $x) {
 				$n = $x['num'];
@@ -4003,9 +4031,12 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			}
 			/* Gateway down und ohne Verkehr: Limits auf der Basis */
 			$ar->holdBase = $child && $ar->gwstate === 'down';
+			$t0 = hrtime(true);
 			foreach ($ar->tick($now, $pipes, $ifbytes) as $num => $kbit) {
 				scg_ar_set_bw($num, $kbit);
 			}
+			$pt('setbw', $t0);
+			$t_tick += hrtime(true) - $t0;
 			$ar->recordRates($now);
 			if ($ar->sleeping !== $gw_sleep_was) {
 				$gw_sleep_was = $ar->sleeping;
@@ -4029,6 +4060,8 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 				$next_tick = $now + $tick;
 			}
 		}
+		$pt('tick', $t_tick);
+		$t0 = hrtime(true);
 		/* Langzeitverlauf: jede volle Minute anhaengen, stuendlich auf 48 h kuerzen */
 		$minute = (int)(floor($now / 60) * 60);
 		if ($last_minute === null) {
@@ -4047,6 +4080,8 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			@file_put_contents($memf, json_encode($ar->memory()));
 			$next_baseline = $now + 60;
 		}
+		$pt('files', $t0);
+		$t0 = hrtime(true);
 		if ($now >= $next_status) {
 			$ar->late = isset($pinger->late) ? $pinger->late : array(0, 0);
 			$ar->pcount = isset($pinger->count) ? $pinger->count : array();
@@ -4059,6 +4094,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			@rename($statf . '.tmp', $statf);
 			$next_status = $now + 1;
 		}
+		$pt('status', $t0);
 	}
 }
 

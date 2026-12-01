@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+- Autorate (issue #16): the service records why samples are discarded. Each
+  processing pause over 20 ms is counted (`stalls` in the status file: count,
+  longest in ms, and the section that took most of the time: `gwstatus`,
+  `route`, `resolve`, `dnctl`, `setbw`, `tick`, `files`, `status`, or
+  `other` when no measured section explains at least half of the pause, e.g.
+  the process did not get CPU time). Measurement only, no change in control.
+
 ## 0.7.0
 - **Queues per gateway** (issue #20, design in `docs/design-0.7.0.md`): new
   shaping mode next to the old one. Limiters are assigned to gateways
