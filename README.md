@@ -168,6 +168,22 @@ the failover it only pings the echo targets once per second (data cap);
 reflectors and latency probes pause. Members of gateway groups count as WAN
 in Limiter Live.
 
+**Queues per gateway (several lines at once).** In the Class Generator,
+*Shaping mode > Queues per gateway* assigns a download/upload limiter pair to
+each gateway (System > Routing) instead of to interfaces. The interface rules
+only mark traffic with interface and class (pf tag); on each gateway
+interface, floating rules put it into that gateway's class queues
+(`D<n>_/U<n>_<tag>_<class>`). The queue follows the line a connection really
+leaves through, whether by failover, load balancing or policy routing.
+pfSense decides which gateway is used; the toolkit only follows the traffic.
+Autorate then runs one process per limiter pair, each with its own
+min/base (the maximum is the limiter's bandwidth), learned base, history and
+reflector selection, pinging from its own WAN address. Every gateway that
+carries traffic is controlled, at the same time. A VPN gateway can follow a
+gateway group (OpenVPN client over a failover group). Gateways marked
+*Limited data volume* are pinged only with the echo targets, once per second,
+and not at all while idle. Switching the mode needs one state reset.
+
 **Ping type ICMP timestamp (per direction).** An echo ping only measures the
 round trip, so with congestion Autorate cannot tell which direction is full
 and lowers every direction that is at least half loaded. With *ICMP timestamp*

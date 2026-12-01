@@ -42,6 +42,23 @@ $gwprof = $gwmode ? scg_ar_gw_profiles($a, $sset) : array();
 $input_errors = array();
 $msgs = array();
 
+/* Abfrage der Seite, solange eine Reflektor-Auswahl laeuft: fertig -> Seite neu laden */
+if (isset($_GET['tsbusy'])) {
+	$busy = false;
+	if ($gwmode) {
+		foreach ($gwprof as $gwn => $gp) {
+			if (empty($gp['cap']) && scg_ts_select_running($gwn)) {
+				$busy = true;
+			}
+		}
+	} else {
+		$busy = scg_ts_select_running();
+	}
+	header('Content-Type: application/json');
+	echo json_encode(array('busy' => $busy));
+	exit;
+}
+
 if ($_POST) {
 	$act = $_POST['act'] ?? 'save';
 	/*
@@ -255,7 +272,7 @@ function scg_arp_tssel_html($tssel, $tsbusy, $gw) {
 		$o .= '<span class="text-muted">' . scg_t('none yet') . '</span>';
 	}
 	if ($tsbusy) {
-		$o .= ' <span class="text-info"><i class="fa-solid fa-spinner fa-spin"></i> ' . scg_t('selection running') . '</span>';
+		$o .= ' <span class="text-info scg-tsbusy"><i class="fa-solid fa-spinner fa-spin"></i> ' . scg_t('selection running') . '</span>';
 	}
 	$o .= ' <button type="submit" form="scg_tsselect" class="btn btn-xs btn-default" style="margin-left:10px"' .
 		($gw !== null ? ' name="ts_select_gw" value="' . h($gw) . '"' : '') . ($tsbusy ? ' disabled' : '') .
@@ -547,6 +564,17 @@ events.push(function() {
 	$('.scg-pipe').on('change', function() { fill($(this).data('dir'), false); });
 	/* Button: always recalculate */
 	$('.scg-fill').on('click', function() { fill($(this).data('dir'), true); });
+	/* Reflector selection running: check every 3 s, reload the page when it has finished */
+	if ($('.scg-tsbusy').length) {
+		var tsPoll = setInterval(function() {
+			$.getJSON('firewall_shaper_autorate.php?tsbusy=1', function(r) {
+				if (r && !r.busy) {
+					clearInterval(tsPoll);
+					window.location.href = 'firewall_shaper_autorate.php';
+				}
+			});
+		}, 3000);
+	}
 });
 //]]>
 </script>

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (test, branch v0.7.0)
+## 0.7.0
 - **Queues per gateway** (issue #20, design in `docs/design-0.7.0.md`): new
   shaping mode next to the old one. Limiters are assigned to gateways
   (System > Routing) instead of to interfaces; the interface rules only mark
@@ -38,7 +38,10 @@
   "selection running" only shows for that gateway. The long test checks the
   candidates in groups of four (the rate the service uses later) for 10 s
   each, with the line's own loss (echo targets) added to the 5 % limit;
-  values of a failed test are kept in the selection file (`failed`). Limiter Live: state per limiter pair, one Autorate block per
+  values of a failed test are kept in the selection file (`failed`). While a
+  selection runs, the Autorate page checks every 3 s and reloads itself when
+  it has finished.
+- Limiter Live: state per limiter pair, one Autorate block per
   gateway, gateway selector for the graphs (5 min, history, latency).
 - Class Generator: tag prefilled from the interface name; WAN members of
   gateway groups are not offered as shaped interfaces.
