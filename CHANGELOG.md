@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.11
+- Class Generator, *Limiters per gateway* (issue #29): VPN gateways get the
+  setting that fits their tunnel. OpenVPN client with a gateway group as
+  interface → follow the group; bound to one WAN → that WAN's limiters;
+  interface *any* and WireGuard → follow the default gateway of pfSense.
+  Preselected on the first switch to the mode and for new VPN gateways; a hint
+  below each VPN gateway shows the detected tunnel, the recommendation and
+  whether the current setting differs (with a warning for OpenVPN on *any*:
+  slow reconnect after a failover). README section *VPN tunnels: which
+  setting?*.
+
 ## 0.7.10
 - Class Generator, *Limiters per gateway*: a VPN gateway can also **follow the
   default gateway of pfSense** (System > Routing), not only a gateway group –

@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.10');
+define('SCG_VERSION', '0.7.11');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2940,7 +2940,80 @@ function scg_gw_prefill($s) {
 		$on = isset($def[$name]) && $down !== '';
 		$out[$name] = array('down' => $on ? $down : '', 'up' => $on ? $up : '', 'cap' => false, 'follow' => '');
 	}
+	/* VPN-Gateways: wie der Tunnel transportiert wird (issue #29) */
+	foreach ($gws as $name => $g) {
+		if ($g['kind'] === 'vpn') {
+			$out[$name] = scg_gw_vpn_preset($name, $out, $gws);
+		}
+	}
 	return $out;
+}
+
+/*
+ * Wie laeuft der Transport eines VPN-Gateways (issue #29)?
+ * Liefert array('type' => 'openvpn'|'wireguard'|'other', 'bind' => Interface-
+ * Einstellung des OpenVPN-Clients ('' wenn unbekannt), 'follow' => Gruppe |
+ * SCG_GW_DEFAULT | '', 'gw' => WAN-Gateway, dessen Limiter er teilt, oder '').
+ *  - OpenVPN mit Gateway-Gruppe als Interface: der Gruppe folgen (pfSense
+ *    startet den Client beim Gruppenwechsel neu)
+ *  - OpenVPN an ein WAN-Interface (oder eine VIP darauf) gebunden: Limiter
+ *    dieses WAN-Gateways
+ *  - OpenVPN "any", WireGuard, Rest: dem Standard-Gateway folgen
+ */
+function scg_gw_vpn_transport($g, $gws = null) {
+	$gws = $gws ?? scg_gateways();
+	$real = (string)($g['real'] ?? '');
+	$r = array('type' => 'other', 'bind' => '', 'follow' => SCG_GW_DEFAULT, 'gw' => '');
+	if (preg_match('/^(wg\d|tun_wg)/', $real)) {
+		$r['type'] = 'wireguard';
+		return $r;
+	}
+	if (!preg_match('/^ovpn([cs])(\d+)$/', $real, $m)) {
+		return $r;
+	}
+	$r['type'] = 'openvpn';
+	$bind = null;
+	foreach ((array)scg_cfg_get($m[1] === 'c' ? 'openvpn/openvpn-client' : 'openvpn/openvpn-server', array()) as $c) {
+		if (is_array($c) && (string)($c['vpnid'] ?? '') === $m[2]) {
+			$bind = (string)($c['interface'] ?? '');
+		}
+	}
+	if ($bind === null) {
+		return $r;
+	}
+	$r['bind'] = $bind;
+	$if = $bind;
+	if (strpos($if, '_vip') === 0) {
+		/* virtuelle IP: deren Interface */
+		foreach ((array)scg_cfg_get('virtualip/vip', array()) as $v) {
+			if (is_array($v) && '_vip' . ($v['uniqid'] ?? '') === $if) {
+				$if = (string)($v['interface'] ?? '');
+			}
+		}
+	}
+	if (isset(scg_gateway_groups()[$if])) {
+		$r['follow'] = $if;
+		return $r;
+	}
+	foreach ($gws as $wn => $wg) {
+		if ($wg['kind'] === 'wan' && $wg['if'] === $if) {
+			$r['follow'] = '';
+			$r['gw'] = $wn;
+			return $r;
+		}
+	}
+	return $r;
+}
+
+/* Voreinstellung eines VPN-Gateways aus scg_gw_vpn_transport(); $cur = gw-Einstellungen der WANs */
+function scg_gw_vpn_preset($name, $cur, $gws = null) {
+	$gws = $gws ?? scg_gateways();
+	$t = scg_gw_vpn_transport($gws[$name] ?? array(), $gws);
+	if ($t['gw'] !== '') {
+		$w = $cur[$t['gw']] ?? array();
+		return array('down' => (string)($w['down'] ?? ''), 'up' => (string)($w['up'] ?? ''), 'cap' => false, 'follow' => '');
+	}
+	return array('down' => '', 'up' => '', 'cap' => false, 'follow' => $t['follow']);
 }
 
 /* Beim Anwenden benutzte Paare der 'follow'-Gateways (null = Datei entfernen) */

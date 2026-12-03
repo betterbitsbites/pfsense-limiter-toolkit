@@ -258,6 +258,30 @@ function gw_pipe_select($name, $sel, $pipes, $follow = array(), $selfollow = '')
 	return $o . '</select>';
 }
 
+/* Hinweis unter einem VPN-Gateway: erkannter Transport und empfohlene Einstellung (issue #29) */
+function gw_vpn_hint($gname, $c, $s, $gws) {
+	$t = scg_gw_vpn_transport($gws[$gname] ?? array(), $gws);
+	if ($t['type'] === 'wireguard') {
+		$txt = scg_t('WireGuard: its packets take the default route. Recommended: follow the default gateway of pfSense.');
+	} elseif ($t['type'] === 'openvpn' && $t['gw'] !== '') {
+		$txt = scg_t('OpenVPN, bound to %s. Recommended: the limiters of %s.', $gws[$t['gw']]['descr'] ?? $t['gw'], $t['gw']);
+	} elseif ($t['type'] === 'openvpn' && $t['follow'] !== SCG_GW_DEFAULT) {
+		$txt = scg_t('OpenVPN over the gateway group %s. Recommended: follow %s.', $t['follow'], $t['follow']);
+	} elseif ($t['type'] === 'openvpn' && $t['bind'] === 'any') {
+		$txt = scg_t('OpenVPN on interface "any": its packets take the default route. Recommended: follow the default gateway of pfSense. Better: set the client\'s interface to the gateway group (VPN > OpenVPN > Clients); pfSense then restarts it right after a failover, on "any" the tunnel only reconnects after its keepalive timeout.');
+	} else {
+		$txt = scg_t('Recommended: follow the default gateway of pfSense, if the tunnel\'s packets take the default route; otherwise follow the gateway group or use the limiters of the WAN it runs over.');
+	}
+	if ($t['gw'] !== '') {
+		$w = $s['gw'][$t['gw']] ?? array();
+		$ok = ($c['follow'] ?? '') === '' && ($c['down'] ?? '') === ($w['down'] ?? '') && ($c['up'] ?? '') === ($w['up'] ?? '') && ($c['down'] ?? '') !== '';
+	} else {
+		$ok = ($c['follow'] ?? '') === $t['follow'];
+	}
+	return '<div class="help-block' . ($ok ? '' : ' text-warning') . '" style="margin:4px 0 0;max-width:420px"><small>' . h($txt)
+		. ($ok ? '' : ' <b>' . h(scg_t('The current setting differs.')) . '</b>') . '</small></div>';
+}
+
 function class_select($name, $sel, $classes, $allowEmpty = true) {
 	$o = '<select class="form-control input-sm" name="' . h($name) . '">';
 	if ($allowEmpty) {
@@ -353,8 +377,13 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 			<thead><tr><th>Gateway</th><th>Interface</th><th><?=scg_t('Type')?></th><th><?=scg_t('Download limiter')?></th><th><?=scg_t('Upload limiter')?></th><th><?=scg_t('Limited data volume')?></th><th>Status</th></tr></thead>
 			<tbody>
 			<?php foreach ($gateways as $gname => $g):
-				$c = is_array($s['gw'][$gname] ?? null) ? $s['gw'][$gname] : array();
 				$isvpn = ($g['kind'] == 'vpn');
+				if ($isvpn && !is_array($s['gw'][$gname] ?? null)) {
+					/* neues VPN-Gateway: Voreinstellung nach Transport (issue #29) */
+					$s['gw'][$gname] = scg_gw_vpn_preset($gname, (array)$s['gw'], $gateways);
+				}
+				$c = is_array($s['gw'][$gname] ?? null) ? $s['gw'][$gname] : array();
+				$vpnhint = $isvpn ? gw_vpn_hint($gname, $c, $s, $gateways) : '';
 				$fol = $isvpn ? (string)($c['follow'] ?? '') : '';
 				$st = $gwstatus[$gname] ?? 'unknown';
 				$stl = array();
@@ -370,7 +399,7 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 					<td><b><?=h($gname)?></b><?=!empty($g['default']) ? ' <small class="text-muted">(' . h(scg_t('default')) . ')</small>' : ''?></td>
 					<td><?=h($g['descr'])?> <small class="text-muted">(<?=h($g['real'])?>)</small></td>
 					<td><?=$isvpn ? 'VPN' : 'WAN'?></td>
-					<td><?=gw_pipe_select("gw_down[{$gname}]", $c['down'] ?? '', $pipes, $isvpn ? $grpnow : array(), $fol)?></td>
+					<td><?=gw_pipe_select("gw_down[{$gname}]", $c['down'] ?? '', $pipes, $isvpn ? $grpnow : array(), $fol)?><?=$vpnhint?></td>
 					<td><span class="scg-gwup"<?=$fol !== '' ? ' style="display:none"' : ''?>><?=gw_pipe_select("gw_up[{$gname}]", $c['up'] ?? '', $pipes)?></span>
 						<span class="scg-gwnow text-muted"<?=$fol === '' ? ' style="display:none"' : ''?>><?=$fol !== '' ? h($grpnow[$fol] ?? '') : ''?></span></td>
 					<td><?php if (!$isvpn): ?><input type="checkbox" name="gw_cap[<?=h($gname)?>]" value="1" <?=!empty($c['cap']) ? 'checked' : ''?>><?php else: ?>&ndash;<?php endif; ?></td>

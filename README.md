@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.10) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.11) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -199,6 +199,24 @@ gateway group (OpenVPN client over a failover group) or the default gateway
 of pfSense (e.g. WireGuard, whose packets take the default route). Gateways marked
 *Limited data volume* are pinged only with the echo targets, once per second,
 and not at all while idle. Switching the mode needs one state reset.
+
+**VPN tunnels: which setting?** The Class Generator detects how each VPN
+gateway's tunnel is carried, preselects the matching setting the first time
+(and for new VPN gateways) and shows a hint below the gateway:
+
+| Tunnel | Setting in ShaperClassGen |
+|---|---|
+| OpenVPN client, *Interface* = a gateway group | follow that group |
+| OpenVPN client, *Interface* = one WAN | the limiters of that WAN |
+| OpenVPN client, *Interface* = any | follow the default gateway of pfSense |
+| WireGuard | follow the default gateway of pfSense |
+
+For OpenVPN with a failover group, set the client's *Interface* to the group
+(VPN > OpenVPN > Clients) rather than *any*: pfSense then restarts the client
+right after a failover. On *any* the tunnel's packets also follow the default
+route, but pfSense does not restart the client, so the tunnel only reconnects
+after its keepalive timeout (unless the server accepts the new address).
+WireGuard has no interface setting and handles a changed address by itself.
 
 **Ping type ICMP timestamp (per direction).** An echo ping only measures the
 round trip, so with congestion Autorate cannot tell which direction is full

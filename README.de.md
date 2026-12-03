@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.10)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.11)
 
 [English](README.md) · Deutsch
 
@@ -235,6 +235,26 @@ gleichzeitig. Ein VPN-Gateway kann einer Gateway-Gruppe folgen (OpenVPN-Client
 WireGuard, dessen Pakete der Standardroute folgen). Gateways mit *Begrenztes Datenvolumen* werden nur
 mit den Echo-Zielen gepingt, einmal pro Sekunde, im Leerlauf gar nicht. Der
 Moduswechsel braucht einmal einen State-Reset.
+
+**VPN-Tunnel: welche Einstellung?** Der Klassen-Generator erkennt, wie der
+Tunnel eines VPN-Gateways transportiert wird, wählt beim ersten Mal (und bei
+neuen VPN-Gateways) die passende Einstellung vor und zeigt unter dem Gateway
+einen Hinweis:
+
+| Tunnel | Einstellung in ShaperClassGen |
+|---|---|
+| OpenVPN-Client, *Interface* = Gateway-Gruppe | dieser Gruppe folgen |
+| OpenVPN-Client, *Interface* = ein WAN | die Limiter dieses WANs |
+| OpenVPN-Client, *Interface* = any | dem Standard-Gateway der pfSense folgen |
+| WireGuard | dem Standard-Gateway der pfSense folgen |
+
+Bei OpenVPN mit Failover-Gruppe als *Interface* des Clients besser die Gruppe
+wählen (VPN > OpenVPN > Clients) statt *any*: dann startet pfSense den Client
+nach einem Failover sofort neu. Bei *any* folgen die Pakete zwar auch der
+Standardroute, pfSense startet den Client aber nicht neu – der Tunnel verbindet
+sich erst nach seinem Keepalive-Timeout neu (außer der Server akzeptiert die
+neue Adresse). WireGuard hat keine Interface-Einstellung und kommt mit einer
+geänderten Adresse selbst zurecht.
 
 **Ping-Art ICMP-Timestamp (je Richtung).** Ein Echo-Ping misst nur Hin- und
 Rückweg zusammen; bei Stau weiß Autorate nicht, welche Richtung voll ist, und

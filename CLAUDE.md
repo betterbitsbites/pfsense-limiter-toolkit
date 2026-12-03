@@ -180,6 +180,12 @@ History of changes: `CHANGELOG.md`.
   (`scg_ar_idlemode`, issue #26): `learned` (above, idle step 5 % of the gap
   per tick), `base` or `limiter` (limiter bandwidth clamped to min/max), both
   20 % per tick; settings without `idlemode` follow `learnbase`.
+- **VPN transport (issue #29):** `scg_gw_vpn_transport()` reads the OpenVPN
+  client/server `interface` (by vpnid from `ovpnc<n>`/`ovpns<n>`, VIPs resolved
+  to their interface): group → follow it, WAN interface → share that WAN's
+  limiters, `any`/unknown/WireGuard → `SCG_GW_DEFAULT`. `scg_gw_vpn_preset()`
+  is used by `scg_gw_prefill()` and for VPN gateways missing in the settings;
+  the page shows the recommendation per VPN gateway.
 - Package version is printed below the tabs by `scg_tabs()` (issue #27).
 - **Follow the default gateway:** `follow` = `SCG_GW_DEFAULT` (`@default`);
   `scg_gw_group_active()` resolves it via `scg_gw_default_active()`
