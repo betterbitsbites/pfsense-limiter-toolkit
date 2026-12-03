@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.9
+- **Connections started from the internet are shaped** (issue #19). A port
+  forward (or any connection from the internet to a host in a shaped
+  interface) entered on the WAN and went straight to the host, bypassing the
+  interface rules in both directions. New option *Shape connections started
+  from the internet (port forwards)* (default on): one floating match rule per
+  interface on the interfaces with a gateway, direction in, destination = the
+  interface's network, into the qDefault queues of the interface (In pipe =
+  download, Out pipe = upload). Mode *Queues per gateway*: one rule per gateway
+  and interface with that gateway's queues; VPN gateways that follow a group
+  switch them along. Existing port-forward connections need a state reset.
+- Limiter Live, *Connections that may bypass the limiters*: port forwards to
+  shaped interfaces are no longer listed once the inbound rules were applied
+  before the connection started.
+
 ## 0.7.8
 - Autorate page: the first option of *When the line is quiet, return to* is
   now called *Learned base, which slowly returns to the base* (the limit goes

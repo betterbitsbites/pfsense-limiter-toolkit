@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.8) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.9) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -99,6 +99,15 @@ and application assignments are converted automatically and shown for review.
   shows the pipes, e.g. `SCG Pipe U/D_ILAN_qGames Steam`.
 - Alias `SCG_LOCALNETS` (RFC 1918, ULA, link-local, multicast): this traffic
   is never shaped, so inter-VLAN traffic stays free.
+- *Options > Shape connections started from the internet (port forwards)*
+  (default on): one floating match rule per interface on the interfaces with
+  a gateway, direction *in*, destination = the interface's network, In pipe =
+  `D_<tag>_qDefault`, Out pipe = `U_<tag>_qDefault`. A port forward bypasses
+  the interface rules (it enters on the WAN); the forward is applied before
+  the filter, so the rule sees the inside host. Connections started inside
+  only meet their existing state on the WAN, never this rule. In the mode
+  *Queues per gateway* one rule per gateway and interface with that
+  gateway's queues (`D<n>_/U<n>_`).
 - Optional (*Options > Measure latency per interface*): one more floating
   match rule per interface at the end of the generated block, see
   [Latency per interface](#latency-per-interface).
@@ -248,7 +257,8 @@ button that sets it immediately and as a system tunable.
 - **Connections that may bypass the limiters** lists, sorted by rate, the
   connections of shaped interfaces that started before the last
   "Generate / Update", connections started from the internet (port
-  forwards, currently not shaped) and connections of pfSense itself, each
+  forwards) that are not shaped (option off, target interface not shaped, or
+  started before the inbound rules) and connections of pfSense itself, each
   with a **Kill** button. pf does not show which queue a connection uses,
   so these are candidates. Anyone with access to Limiter Live can use the
   buttons.
@@ -318,8 +328,9 @@ Status > Speedtest measures the raw line from pfSense itself, by default every
 - Limiters cannot separate pure TCP ACKs (only ALTQ can); qControl therefore
   holds DNS, DoT, NTP and ICMP.
 - WF2Q+ shares by weight; it is not strict priority like PRIQ.
-- Inbound connections from the internet (port forwards) are not shaped,
-  because the rules match *in* on the LAN side.
+- Connections started from the internet (port forwards) always go to the
+  qDefault class of the target interface; the class rules only see
+  connections started inside.
 - Do not set in/out pipes on your own pass rules of the shaped interfaces,
   otherwise they override the classes.
 - Add your own public IPv6 prefixes to the local networks, otherwise inter-VLAN

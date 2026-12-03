@@ -147,6 +147,7 @@ if ($_POST) {
 		$s['srcports'] = !empty($_POST['srcports']);
 		$s['ecn'] = !empty($_POST['ecn']);
 		$s['latprobe'] = !empty($_POST['latprobe']);
+		$s['inbound'] = !empty($_POST['inbound']);
 		$s['latclass'] = isset($classes[$_POST['latclass'] ?? '']) ? $_POST['latclass'] : '';
 		$s['aliasname'] = trim($_POST['aliasname'] ?? 'SCG_LOCALNETS');
 		$s['localnets'] = trim($_POST['localnets'] ?? '');
@@ -620,6 +621,8 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 		</div>
 		<label><input type="checkbox" name="srcports" value="1" <?=!empty($s['srcports']) ? 'checked' : ''?>> <?=scg_t('Also match source port (like the wizard\'s "both", doubles the number of rules)')?></label>
 		<br>
+		<label><input type="checkbox" name="inbound" value="1" <?=!empty($s['inbound']) ? 'checked' : ''?>> <?=scg_t('Shape connections started from the internet (port forwards)')?></label>
+		<span class="help-block" style="margin-top:0"><?=scg_t('A port forward (or any connection from the internet to a host in a shaped interface) bypasses the interface rules. Adds one floating match rule per interface on the interfaces with a gateway (direction in, destination = the interface\'s network), which puts these connections into the qDefault queues of the interface.')?></span>
 		<label><input type="checkbox" name="latprobe" value="1" <?=!empty($s['latprobe']) ? 'checked' : ''?>> <?=scg_t('Measure latency per interface (Limiter Live)')?></label>
 		<div class="form-inline" style="margin:4px 0 0 20px">
 			<label for="scg_latclass" style="font-weight:normal"><?=scg_t('through the queue')?></label>

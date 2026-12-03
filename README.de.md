@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.8)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.9)
 
 [English](README.md) · Deutsch
 
@@ -123,7 +123,8 @@ Knopf an (setzt den Wert sofort und als System Tunable).
 - **Verbindungen, die an den Limitern vorbei laufen können** listet nach Rate
   die Verbindungen geshapter Interfaces, die vor dem letzten „Generate /
   Update“ begannen, aus dem Internet gestartete Verbindungen
-  (Port-Weiterleitungen, derzeit nicht geshapt) und Verbindungen der pfSense
+  (Port-Weiterleitungen), die nicht geshapt sind (Option aus, Ziel-Interface
+  nicht geshapt oder vor den Inbound-Regeln gestartet), und Verbindungen der pfSense
   selbst, jeweils mit **Kill**-Knopf. pf zeigt nicht, welche Queue eine
   Verbindung nutzt; es sind also Kandidaten. Wer Limiter Live öffnen darf,
   kann die Knöpfe benutzen.
@@ -349,6 +350,15 @@ nicht. Das Paket bietet deshalb vier Wege, die sich kombinieren lassen:
   Out `D_ILAN_qGames`.
 - Alias `SCG_LOCALNETS` (RFC1918, ULA, Link-Local, Multicast): dieser Verkehr
   wird nie geshapt, Inter-VLAN bleibt also frei.
+- *Optionen > Verbindungen aus dem Internet shapen (Port-Weiterleitungen)*
+  (Standard an): je Interface eine Floating-Match-Regel auf den Interfaces mit
+  Gateway, Richtung *in*, Ziel = Netz des Interfaces, In-Pipe =
+  `D_<Kürzel>_qDefault`, Out-Pipe = `U_<Kürzel>_qDefault`. Eine
+  Port-Weiterleitung läuft an den Interface-Regeln vorbei (sie kommt am WAN
+  an); die Weiterleitung wirkt vor dem Filter, die Regel sieht also schon den
+  Host innen. Verbindungen von innen treffen am WAN nur ihren bestehenden
+  State, nie diese Regel. Im Modus *Queues per gateway* je Gateway und
+  Interface eine Regel mit den Queues dieses Gateways (`D<n>_/U<n>_`).
 - Optional (*Optionen > Latenz je Interface messen*): je Interface eine
   weitere Floating-Match-Regel am Ende des erzeugten Blocks, siehe
   [Latenz je Interface](#latenz-je-interface).
@@ -359,8 +369,9 @@ nicht. Das Paket bietet deshalb vier Wege, die sich kombinieren lassen:
   einsortieren (das kann nur ALTQ). Die Klasse enthält deshalb DNS, DoT, NTP
   und ICMP.
 - WF2Q+ verteilt gewichtet, ist aber nicht strikt priorisiert wie PRIQ.
-- Eingehende Verbindungen aus dem Internet (Port-Forwards) werden nicht
-  geshapt, weil die Regeln auf *in* der LAN-Seite matchen.
+- Verbindungen aus dem Internet (Port-Weiterleitungen) landen immer in der
+  Klasse qDefault des Ziel-Interfaces; die Klassenregeln sehen nur
+  Verbindungen, die innen beginnen.
 - Auf den eigenen Pass-Regeln der VLANs keine In/Out-Pipes setzen, sonst
   überschreiben sie die Klassen.
 - Eigene öffentliche IPv6-Präfixe in den lokalen Netzen ergänzen, sonst wird

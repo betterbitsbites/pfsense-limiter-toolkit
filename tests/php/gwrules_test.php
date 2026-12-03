@@ -21,7 +21,10 @@ function gw_rules($rules, $gw = null) {
 	}));
 }
 function if_rules($rules) {
-	return array_values(array_filter($rules, function($r) { return scg_is_generated_rule($r) && ($r['direction'] ?? '') === 'in'; }));
+	return array_values(array_filter($rules, function($r) { return scg_is_generated_rule($r) && ($r['direction'] ?? '') === 'in' && !isset($r['destination']['network']); }));
+}
+function inbound_rules($rules) {
+	return array_values(array_filter($rules, function($r) { return scg_is_generated_rule($r) && ($r['direction'] ?? '') === 'in' && isset($r['destination']['network']); }));
 }
 function probe_rules($rules) {
 	return array_values(array_filter($rules, function($r) { return scg_is_generated_rule($r) && !empty($r['dscp']); }));
@@ -66,6 +69,14 @@ foreach ($ir as $r) {
 		strpos($r['descr'], 'SCG Pipe U/D_') === 0 && strpos($r['descr'], 'U/D_' . substr($r['tag'], 4)) !== false;
 }
 check($ok, 'interface rules set the pf tag instead of pipes (' . count($ir) . ' rules)');
+/* Issue #19: connections from the internet, one rule per gateway and interface, with that gateway's queues */
+$ib = inbound_rules($p['rules']);
+$ok = count($ib) > 0;
+foreach ($ib as $r) {
+	$ok = $ok && !empty($r['scg_gw']) && preg_match('/^D(\d+)_(LAN|GUEST)_qDefault$/', $r['dnpipe'], $m1) && preg_match('/^U(\d+)_/', $r['pdnpipe'], $m2) &&
+		$m1[1] === $m2[1] && in_array($r['destination']['network'], array('lan', 'opt2'), true) && empty($r['tag']);
+}
+check($ok, 'inbound rules: in on the gateway, destination = interface network, D<n>/U<n> qDefault (' . count($ib) . ' rules)');
 check($ir[0]['tag'] === 'SCG_LAN_qDefault' && $ir[0]['interface'] === 'lan', 'catch-all of LAN tags SCG_LAN_qDefault');
 $gr = gw_rules($p['rules']);
 check(count($gr) == 3 * 2 * 4, 'gateway rules: 3 gateways x 2 interfaces x 4 classes (' . count($gr) . ')');

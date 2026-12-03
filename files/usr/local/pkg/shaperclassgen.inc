@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.8');
+define('SCG_VERSION', '0.7.9');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -479,6 +479,7 @@ function scg_default_settings($scheme = 'simple') {
 		'ecn' => false,
 		'latprobe' => false,
 		'latclass' => '',
+		'inbound' => true,    /* Verbindungen aus dem Internet (Port-Weiterleitungen) shapen (Issue #19) */
 		'aliasname' => 'SCG_LOCALNETS',
 		'devudp' => true,
 		'gamenets' => array(),
@@ -948,6 +949,37 @@ function scg_latprobe_rule($v, $wanifs, $tos, $cls) {
 }
 
 /*
+ * Verbindungen aus dem Internet (Issue #19): Port-Weiterleitungen und
+ * eingehende Verbindungen kommen auf dem Gateway-Interface an und gehen
+ * direkt zum Host; die Interface-Regeln (in, LAN-Seite) sehen sie nie. Die
+ * Weiterleitung (rdr) wirkt vor den Filterregeln, die Regel sieht also schon
+ * den Host als Ziel. Richtung in auf dem Gateway = Internet -> Host =
+ * Download; Antworten des Hosts = Upload. Verbindungen von innen treffen auf
+ * dem Gateway nur ihren bestehenden State, nie diese Regel.
+ * $down/$up = Queue-Namen, $ifs = Gateway-Interfaces (kommagetrennt).
+ */
+function scg_inbound_rule($v, $ifs, $down, $up, $cls, $ipproto = 'inet46', $gwname = '') {
+	$r = array(
+		'type' => 'match',
+		'interface' => implode(',', (array)$ifs),
+		'ipprotocol' => $ipproto,
+		'direction' => 'in',
+		'floating' => 'yes',
+		'statetype' => 'keep state',
+		'source' => array('any' => ''),
+		'destination' => array('network' => $v['if']),
+		'descr' => scg_rule_descr($v['tag'], $cls, trim('Inbound ' . $gwname)),
+		'dnpipe' => $down,
+		'pdnpipe' => $up,
+		'scg' => 'yes',
+	);
+	if ($gwname !== '') {
+		$r['scg_gw'] = $gwname;
+	}
+	return $r;
+}
+
+/*
  * Messkanaele aus den tatsaechlich erzeugten Regeln (nicht aus den
  * gespeicherten Einstellungen): nur was angewendet ist, wird gemessen.
  * Liefert array(array('tag', 'if', 'tos' (int), 'class', 'gw', 'gws'), ...) in
@@ -1110,7 +1142,16 @@ function scg_build_plan($s, $status = null) {
 		scg_gw_plan($s, $plan, $status);
 		return $plan;
 	}
-	/* 4. Latenzmessung je Interface: eine Regel pro Interface am Ende des Blocks */
+	/* 4. Verbindungen aus dem Internet (Port-Weiterleitungen): Standardklasse des Interfaces */
+	if (!empty($s['inbound'])) {
+		$wanifs = scg_wan_interfaces();
+		foreach ($s['vlans'] as $v) {
+			if (!empty($v['enable']) && $wanifs) {
+				$plan['rules'][] = scg_inbound_rule($v, $wanifs, scg_qname('down', $v['tag'], 'qDefault'), scg_qname('up', $v['tag'], 'qDefault'), 'qDefault');
+			}
+		}
+	}
+	/* 5. Latenzmessung je Interface: eine Regel pro Interface am Ende des Blocks */
 	if (!empty($s['latprobe'])) {
 		$wanifs = scg_wan_interfaces();
 		$pool = scg_latprobe_tos_pool();
@@ -2195,6 +2236,17 @@ function scg_states_parse($lines) {
 	return $out;
 }
 
+/* Sind Inbound-Regeln (Issue #19) angewendet? */
+function scg_is_applied_inbound() {
+	foreach ((array)scg_cfg_get('filter/rule', array()) as $r) {
+		if (is_array($r) && scg_is_generated_rule($r) && ($r['direction'] ?? '') === 'in' && isset($r['destination']['network']) &&
+		    strpos((string)($r['descr'] ?? ''), ' Inbound') !== false && !isset($r['disabled'])) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* Adresse ohne Port: "1.2.3.4:443" -> "1.2.3.4", "2001:db8::1[443]" -> "2001:db8::1" */
 function scg_pf_host($a) {
 	if (preg_match('/^(.*)\[\d+\]$/', $a, $m)) {
@@ -2242,13 +2294,17 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 	/* Gegenstuecke: NAT-State am WAN zur LAN-Seite, Innen-State zur Port-Weiterleitung */
 	$natpair = array();
 	$inpair = array();
+	$inpairif = array();
 	foreach ($states as $s) {
 		if (isset($wan[$s['if']]) && $s['dir'] === 'out' && $s['lnat'] !== '') {
 			$natpair[$s['lnat'] . '|' . $s['right']] = $s['id'];
 		} elseif (!isset($wan[$s['if']]) && $s['dir'] === 'out') {
 			$inpair[$s['left'] . '|' . $s['right']] = $s['id'];
+			$inpairif[$s['left'] . '|' . $s['right']] = $s['if'];
 		}
 	}
+	/* Port-Weiterleitungen zu geshapten Interfaces sind geshapt, wenn die Inbound-Regeln (Issue #19) beim Start schon galten */
+	$inbound = !empty($set['inbound']) && scg_is_applied_inbound();
 	$snap = array();
 	$list = array();
 	/* Wohin geht der Verkehr der Interfaces? Rate je Interface und Gateway-Interface (route-to) */
@@ -2275,6 +2331,10 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 				}
 			}
 		} elseif (isset($wan[$s['if']]) && $s['dir'] === 'in' && $s['lnat'] !== '') {
+			$pk = $s['right'] . '|' . $s['left'];
+			if ($inbound && isset($inpairif[$pk], $shaped[$inpairif[$pk]]) && !($applied > 0 && $s['age'] > $now - $applied)) {
+				continue;
+			}
 			$grp = 'portfwd';
 			$client = $s['left'];
 			$remote = $s['right'];
@@ -2728,6 +2788,16 @@ function scg_gw_plan($s, &$plan, $status = null) {
 		foreach ($vlans as $v) {
 			foreach ($classes as $cls) {
 				$plan['rules'][] = scg_gw_rule($gws[$name], $n, $v['tag'], $cls);
+			}
+		}
+	}
+	/* Verbindungen aus dem Internet (Issue #19): je Gateway in dessen Queues */
+	if (!empty($s['inbound'])) {
+		foreach ($targets as $name => $n) {
+			$ip = (($gws[$name]['ipproto'] ?? 'inet') === 'inet6') ? 'inet6' : 'inet';
+			foreach ($vlans as $v) {
+				$plan['rules'][] = scg_inbound_rule($v, $gws[$name]['if'], scg_qname_gw('down', $n, $v['tag'], 'qDefault'),
+					scg_qname_gw('up', $n, $v['tag'], 'qDefault'), 'qDefault', $ip, $name);
 			}
 		}
 	}

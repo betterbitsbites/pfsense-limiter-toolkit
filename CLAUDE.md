@@ -121,6 +121,15 @@ History of changes: `CHANGELOG.md`.
   the settings. Each channel needs its own ICMP ID (pf keys ICMP states by
   ID; a shared ID would reuse the unmarked state without queue); IDs rotate
   every 5 min and on config changes.
+- **Connections from the internet (issue #19, option `inbound`, default
+  on):** `scg_inbound_rule()` – match *in* on the gateway interfaces,
+  destination `network` = the shaped interface, dnpipe = `D…_qDefault`,
+  pdnpipe = `U…_qDefault` (in on the WAN = download). rdr is applied before
+  filtering, so the rule sees the inside host; inside-started connections
+  only meet their WAN state. Gateway mode: one rule per gateway (`scg_gw`
+  set, so the follow refresh replaces it). `scg_conn_list` drops port
+  forwards to shaped interfaces once such rules are applied
+  (`scg_is_applied_inbound`) and the state is newer than `scg_applied`.
 - **Connections (Limiter Live):** pf states from `pfctl -vvss`
   (`scg_states_parse`); pfctl does not print a state's dummynet queue, so
   `scg_conn_list` shows candidates (older than `/var/db/scg_applied`, port

@@ -284,6 +284,8 @@ function scg_dict_de() {
 		'Start value of the next transfer: the rate that last ran under load without congestion' => 'Startwert der nächsten Übertragung: die Rate, die zuletzt unter Last ohne Stau lief',
 		'learned base' => 'gelernte Basis',
 		'recovering' => 'kehrt zurück',
+		'Shape connections started from the internet (port forwards)' => 'Verbindungen aus dem Internet shapen (Port-Weiterleitungen)',
+		'A port forward (or any connection from the internet to a host in a shaped interface) bypasses the interface rules. Adds one floating match rule per interface on the interfaces with a gateway (direction in, destination = the interface\'s network), which puts these connections into the qDefault queues of the interface.' => 'Eine Port-Weiterleitung (oder jede Verbindung aus dem Internet zu einem Host in einem geshapten Interface) läuft an den Interface-Regeln vorbei. Legt je Interface eine Floating-Match-Regel auf den Interfaces mit Gateway an (Richtung in, Ziel = Netz des Interfaces), die diese Verbindungen in die qDefault-Queues des Interfaces legt.',
 		'When the line is quiet, return to' => 'Bei ruhiger Leitung zurück zu',
 		'Learned base, which slowly returns to the base (recommended)' => 'Gelernte Basis, die langsam zur Basis zurückkehrt (empfohlen)',
 		'Base, quickly (like cake-autorate on OpenWrt)' => 'Basis, schnell (wie cake-autorate unter OpenWrt)',
