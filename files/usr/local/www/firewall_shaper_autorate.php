@@ -377,7 +377,7 @@ function dir_rows($d, $label, $a, $pipes) {
 						<?php if ($gp['cap']): ?><span class="label label-warning"><?=scg_t('data cap')?></span><?php endif; ?>
 						<?php if ($multi && is_array($gs) && !empty($gs['dirs'])): ?>
 							<?php foreach (array('down' => '&darr;', 'up' => '&uarr;') as $d => $arr): if (!isset($gs['dirs'][$d])) continue; $x = $gs['dirs'][$d]; ?>
-								<br><small class="scg-gwnow" style="white-space:nowrap"><?=$arr?> <b><?=h(scg_arp_mbit($x['shaper'] ?? 0))?></b> Mbit/s<?php if (!empty($x['learnbase']) && isset($x['learned'])): ?> <span class="text-muted">(<?=h(scg_t('learned %s', scg_arp_mbit($x['learned'])))?>)</span><?php endif; ?></small>
+								<br><small class="scg-gwnow" style="white-space:nowrap"><?=$arr?> <b><?=h(scg_arp_mbit($x['shaper'] ?? 0))?></b> Mbit/s<?php if (!empty($x['learnbase']) && isset($x['learned'])): ?> <span class="text-muted">(<?=h(scg_t('learned %s', scg_arp_mbit($x['learned'])) . (!empty($x['recovering']) ? ', ' . scg_t('recovering') : ''))?>)</span><?php endif; ?></small>
 							<?php endforeach; ?>
 						<?php endif; ?>
 						<input type="hidden" name="gwp[<?=$gi?>][name]" value="<?=h($gwn)?>"></td>
@@ -412,7 +412,7 @@ function dir_rows($d, $label, $a, $pipes) {
 		<div class="checkbox" style="margin-top:12px">
 			<label><input type="checkbox" name="learnbase" value="1" <?=!empty($a['learnbase']) ? 'checked' : ''?>> <b><?=scg_t('Learn base automatically (recommended)')?></b></label>
 		</div>
-		<p class="help-block"><?=scg_t('Autorate remembers the rate that last ran under load without congestion for a while, and starts the next upload or download there. After a congestion the learned base drops immediately. The base entered above is then only the start value for the very first run.')?></p>
+		<p class="help-block"><?=scg_t('Autorate remembers the rate that last ran under load without congestion for a while, and starts the next upload or download there. After a congestion the learned base drops immediately. After 5 minutes of quiet line (little load, no congestion) it returns slowly to the base entered above (about 30 minutes), so a congestion from hours ago does not slow down the next transfer.')?></p>
 		<div class="alert alert-info" style="margin-bottom:10px"><?=scg_t('<b>Why a cautious start value?</b> If the start value is too high, every new transfer first fills the buffer in the modem until Autorate reacts. These seconds of high ping hit everyone: calls, games, page loads and running downloads. If it is too low, only the one transfer starts a little slower and ramps up within seconds. A few seconds of slower uploading for one is the much smaller price than a few seconds of congestion for all. This is especially true for the upload of cable connections, whose modem buffers are large.')?></div>
 		<?=scg_limiter_hint_html()?>
 	</div>

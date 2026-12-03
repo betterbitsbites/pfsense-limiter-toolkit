@@ -164,6 +164,10 @@ History of changes: `CHANGELOG.md`.
   `/var/run/scg_dn_names.json` (key: mtime of config.xml and
   `/tmp/rules.limiter`, flock so only one process computes; it can take
   seconds); gateway processes call it with `$stale_ok`, the parent refreshes.
+- **Learned base recovery (issue #25):** after `recoverAfter` (300 s) with
+  load < 50 %, no bloat and no cut, a learned base below the configured base
+  moves towards it with time constant `recoverTau` (600 s); like
+  cake-autorate's return to the base rate at low load.
 - **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
   latency (and timestamp upload base) of every target per line (`gw:<name>`
   in gateway mode, `main` / `fo:<if>` in single mode; memory file key

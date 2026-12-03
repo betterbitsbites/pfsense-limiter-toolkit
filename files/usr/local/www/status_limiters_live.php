@@ -1294,7 +1294,8 @@ events.push(function() {
 			h += '<div class="col-md-4"><b>' + (d == 'down' ? '&darr; Download' : '&uarr; Upload') + '</b> <small>' + esc(x.pipe) + '</small><br>' +
 				'Limit <b>' + fmtRate(x.shaper * 1000) + '</b> &middot; ' + t('achieved') + ' ' + fmtRate(x.achieved * 1000) + '<br>' +
 				'<small class="text-muted">' + fmtRate(x.min * 1000) + ' &hellip; ' + fmtRate(x.max * 1000) + ', ' +
-				(x.learnbase ? '<span title="' + esc(t('Start value of the next transfer: the rate that last ran under load without congestion')) + '">' + t('learned base') + ' ' + fmtRate(x.learned * 1000) + '</span>'
+				(x.learnbase ? '<span title="' + esc(t('Start value of the next transfer: the rate that last ran under load without congestion')) + '">' + t('learned base') + ' ' + fmtRate(x.learned * 1000) + '</span>' +
+					(x.recovering ? ' <span title="' + esc(t('Line idle without congestion: the learned base returns slowly to the base')) + '">(' + t('recovering') + ')</span>' : '')
 					: t('Base') + ' ' + fmtRate(x.base * 1000)) + ' &middot; ' +
 				esc(STATES[x.state] !== undefined ? STATES[x.state] : x.state) + '</small>' +
 				'<svg class="scg-spark" viewBox="0 0 300 60" preserveAspectRatio="none">' +

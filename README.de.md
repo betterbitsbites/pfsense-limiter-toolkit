@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.5)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.6)
 
 [English](README.md) · Deutsch
 
@@ -192,7 +192,9 @@ Kabelsegment), wird der Limiter automatisch nachgeführt.
   Richtung Basiswert.
 - Gelernte Basis (Standard): Autorate merkt sich die Rate, die zuletzt unter
   Last eine Weile ohne Stau lief, und startet die nächste Übertragung dort.
-  Nach einem Stau fällt sie sofort mit. Ein paar Sekunden langsameres Anlaufen
+  Nach einem Stau fällt sie sofort mit; nach 5 Minuten ruhiger Leitung (wenig
+  Last, kein Stau) kehrt sie langsam zum Basiswert zurück (etwa 30 Minuten),
+  damit ein Stau von vor Stunden die nächste Übertragung nicht bremst. Ein paar Sekunden langsameres Anlaufen
   für einen Einzelnen ist der kleinere Preis als Sekunden mit hohem Ping für alle.
 - Geändert wird nur der laufende Wert (`dnctl pipe N config bw …`); die
   Konfiguration bleibt unberührt. Nach einem Filter-Reload setzt der Dienst

@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.5) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.6) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -152,7 +152,10 @@ reflector list comes from [tievolu/timestamp-reflectors](https://github.com/tiev
   and 0.5 Mbit/s.
 - Clean line under load: +2 % per tick up to the maximum. Idle: slowly back to
   the base value. With the learned base (default), Autorate remembers the rate
-  that last ran cleanly under load and starts the next transfer there.
+  that last ran cleanly under load and starts the next transfer there. After
+  5 minutes of quiet line (little load, no congestion) the learned base
+  returns slowly to the base value (about 30 minutes), so a congestion from
+  hours ago does not slow down the next transfer.
 - After a filter reload the service re-applies its value within one tick.
   Stopping or uninstalling restores the configured bandwidth.
 - Measuring mode (default on) records latency even when Autorate is off.

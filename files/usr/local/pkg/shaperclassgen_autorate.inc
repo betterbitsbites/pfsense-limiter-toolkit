@@ -1522,6 +1522,8 @@ class SCGAutorate {
 	public $source = array('kind' => 'limiter');   /* woher "erreicht" kommt */
 
 	public $learnHold = 10.0;     /* s ohne Stau unter Last, bevor die gelernte Basis steigt */
+	public $recoverAfter = 300.0; /* s ruhig (wenig Last, kein Stau, kein Schnitt), bevor die gelernte Basis zur Basis zurueckkehrt (Issue #25) */
+	public $recoverTau = 600.0;   /* Zeitkonstante der Rueckkehr: nach 30 min ~95 % des Weges */
 	public $control = true;       /* false = nur messen, Limiter nie veraendern */
 	public $paused = false;       /* Speedtest laeuft: nicht regeln, nichts lernen */
 	/* Latenzverlauf: je Sekunde min/avg/max/Anzahl/Verluste ueber alle Ziele */
@@ -1676,6 +1678,7 @@ class SCGAutorate {
 			'shaper' => $base, 'applied' => null,
 			'achieved' => 0.0, 'lastBytes' => null, 'lastT' => null, 'load' => 0.0,
 			'lastDec' => -1e9, 'state' => 'start', 'cleanSince' => null,
+			'quietSince' => null, 'recT' => null, 'recovering' => false,
 			'learned' => $base, 'hold' => false,
 		);
 	}
@@ -2695,6 +2698,32 @@ class SCGAutorate {
 			} else {
 				$x['cleanSince'] = null;
 			}
+			/*
+			 * Rueckkehr zur Basis (Issue #25): Ist die Richtung seit recoverAfter
+			 * ruhig (wenig Last, kein Stau, kein Schnitt), steigt eine gelernte
+			 * Basis unter der eingetragenen Basis langsam wieder dorthin. Ein
+			 * Stau von vor Stunden sagt ueber die freie Leitung nichts mehr; wie
+			 * cake-autorate, das bei wenig Last immer zur Basis zurueckgeht.
+			 */
+			$x['recovering'] = false;
+			if (!$this->bloat && $load < 0.5 && $now - $x['lastDec'] >= $this->recoverAfter) {
+				if ($x['quietSince'] === null) {
+					$x['quietSince'] = $now;
+				}
+				$rb = min($x['max'], floatval($x['base']));
+				if ($now - $x['quietSince'] >= $this->recoverAfter && $x['learned'] < $rb) {
+					$dt = $x['recT'] === null ? 0.0 : max(0.0, min(5.0, $now - $x['recT']));
+					$x['learned'] += ($rb - $x['learned']) * (1 - exp(-$dt / $this->recoverTau));
+					if ($rb - $x['learned'] < 0.005 * $rb) {
+						$x['learned'] = $rb;
+					}
+					$x['recovering'] = $x['learned'] < $rb;
+				}
+				$x['recT'] = $now;
+			} else {
+				$x['quietSince'] = null;
+				$x['recT'] = null;
+			}
 			$x['learned'] = max($x['min'], min($x['max'], $x['learned']));
 
 			if ($x['applied'] === null || abs($x['shaper'] - $x['applied']) > 0.005 * $x['applied']) {
@@ -2713,7 +2742,7 @@ class SCGAutorate {
 			$dirs[$d] = array('pipe' => $x['pipe'], 'num' => $x['num'], 'shaper' => round($x['shaper']),
 				'achieved' => round($x['achieved']), 'min' => $x['min'], 'base' => $x['base'], 'max' => $x['max'],
 				'learned' => round($x['learned']), 'learnbase' => !empty($this->cfg['learnbase']),
-				'state' => $x['state'], 'hold' => !empty($x['hold']));
+				'state' => $x['state'], 'hold' => !empty($x['hold']), 'recovering' => !empty($x['recovering']));
 		}
 		$refl = array();
 		$now = microtime(true);

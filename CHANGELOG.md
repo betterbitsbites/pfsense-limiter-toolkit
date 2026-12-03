@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.6
+- Autorate: the learned base returns to the base while the line is quiet
+  (issue #25). After 5 min with little load (< 50 %), no congestion and no
+  cut, a learned base below the configured base climbs back to it (time
+  constant 10 min, about 95 % after 30 min; the base, not the maximum, so a
+  cautious upload start value stays). A cut lowers it at once, as before.
+  Before, a learned base lowered by an evening congestion stayed low on a free
+  line until a transfer loaded that direction to 75 %. Shown as "recovering"
+  on the Autorate page and in Limiter Live.
+
 ## 0.7.5
 - Latency per interface per gateway (issue #24), mode "Queues per gateway":
   every gateway's Autorate process sends the probes from its own address,
