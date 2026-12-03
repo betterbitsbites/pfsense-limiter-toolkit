@@ -285,7 +285,7 @@ function scg_dict_de() {
 		'learned base' => 'gelernte Basis',
 		'recovering' => 'kehrt zurück',
 		'When the line is quiet, return to' => 'Bei ruhiger Leitung zurück zu',
-		'Learned base, slowly back to the base (recommended)' => 'Gelernter Basis, langsam zurück zur Basis (empfohlen)',
+		'Learned base, which slowly returns to the base (recommended)' => 'Gelernte Basis, die langsam zur Basis zurückkehrt (empfohlen)',
 		'Base, quickly (like cake-autorate on OpenWrt)' => 'Basis, schnell (wie cake-autorate unter OpenWrt)',
 		'Limiter bandwidth, quickly' => 'Limiter-Bandbreite, schnell',
 		'Learned base' => 'Gelernte Basis',

@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.7)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.8)
 
 [English](README.md) · Deutsch
 

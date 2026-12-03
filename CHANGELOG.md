@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.8
+- Autorate page: the first option of *When the line is quiet, return to* is
+  now called *Learned base, which slowly returns to the base* (the limit goes
+  back to the learned base, the learned base slowly to the base; issue #26).
+
 ## 0.7.7
 - Autorate page: **When the line is quiet, return to** (issue #26) replaces
   the checkbox "Learn base automatically": *Learned base, slowly back to the
