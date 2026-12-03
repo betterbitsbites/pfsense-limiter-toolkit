@@ -181,6 +181,10 @@ History of changes: `CHANGELOG.md`.
   per tick), `base` or `limiter` (limiter bandwidth clamped to min/max), both
   20 % per tick; settings without `idlemode` follow `learnbase`.
 - Package version is printed below the tabs by `scg_tabs()` (issue #27).
+- **Follow the default gateway:** `follow` = `SCG_GW_DEFAULT` (`@default`);
+  `scg_gw_group_active()` resolves it via `scg_gw_default_active()`
+  (defaultgw4 group → active member, gateway not down → it, else the gateway
+  of `route -n get default`, else the one flagged default).
 - **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
   latency (and timestamp upload base) of every target per line (`gw:<name>`
   in gateway mode, `main` / `fo:<if>` in single mode; memory file key

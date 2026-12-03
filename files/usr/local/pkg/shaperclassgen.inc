@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.9');
+define('SCG_VERSION', '0.7.10');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -35,6 +35,7 @@ define('SCG_CONNS_SNAP', '/var/run/scg_conns.json');
 define('SCG_QTAG', '[SCG]');      /* Prefix der Queue-Beschreibung */
 define('SCG_RTAG', 'SCG:');       /* Prefix der Regelbeschreibung bis 0.1.2 */
 define('SCG_RTAG2', 'SCG Pipe ');  /* Prefix ab 0.1.3: zeigt die Limiter-Pipes */
+define('SCG_GW_DEFAULT', '@default');  /* 'follow'-Ziel: Standard-Gateway der pfSense statt einer Gruppe */
 define('SCG_RTAG3', 'SCG Gate ');  /* Gateway-Regeln (0.7.0, Modus "gateway") */
 define('SCG_GW_FOLLOW', '/var/db/scg_gw_follow.json');  /* VPN-Gateway => beim Anwenden benutztes Paar */
 define('SCG_DESCR_MAX', 52);      /* pfSense-Grenze fuer Regelbeschreibungen */
@@ -2603,6 +2604,9 @@ function scg_gw_status() {
 
 /* Aktives Mitglied einer Gruppe: niedrigstes Tier, das nicht "down" ist; sonst null */
 function scg_gw_group_active($group, $status = null) {
+	if ($group === SCG_GW_DEFAULT) {
+		return scg_gw_default_active($status);
+	}
 	$groups = scg_gateway_groups();
 	if (!isset($groups[$group])) {
 		return null;
@@ -2614,6 +2618,47 @@ function scg_gw_group_active($group, $status = null) {
 		}
 	}
 	return null;
+}
+
+/*
+ * Gateway, ueber das das Standard-Gateway der pfSense (System > Routing,
+ * IPv4) gerade laeuft: eine Gruppe -> deren aktives Mitglied; ein Gateway,
+ * das nicht "down" ist -> dieses; sonst (automatisch oder down) das Gateway
+ * der aktuellen Standardroute, zuletzt das als Standard markierte.
+ */
+function scg_gw_default_active($status = null) {
+	$def = (string)scg_cfg_get('gateways/defaultgw4', '');
+	$groups = scg_gateway_groups();
+	if ($def !== '' && isset($groups[$def])) {
+		return scg_gw_group_active($def, $status);
+	}
+	$gws = scg_gateways();
+	$status = $status ?? scg_gw_status();
+	if ($def !== '' && isset($gws[$def]) && ($status[$def] ?? 'unknown') !== 'down') {
+		return $def;
+	}
+	$o = array();
+	exec('/sbin/route -n get default 2>/dev/null', $o);
+	foreach ($o as $l) {
+		if (preg_match('/^\s*interface:\s*(\S+)/', $l, $m)) {
+			foreach ($gws as $name => $g) {
+				if ($g['real'] === $m[1] && ($g['ipproto'] ?? 'inet') !== 'inet6') {
+					return $name;
+				}
+			}
+		}
+	}
+	foreach ($gws as $name => $g) {
+		if (!empty($g['default']) && ($g['ipproto'] ?? 'inet') !== 'inet6') {
+			return $name;
+		}
+	}
+	return null;
+}
+
+/* Anzeige eines 'follow'-Ziels */
+function scg_gw_follow_label($f) {
+	return $f === SCG_GW_DEFAULT ? scg_t('the default gateway of pfSense') : $f;
 }
 
 /*
@@ -2773,7 +2818,7 @@ function scg_gw_plan($s, &$plan, $status = null) {
 			$n = ($act === null) ? null : scg_gw_pair_of($s, $name, $act);
 			$plan['follow'][$name] = $n;
 			if ($n === null) {
-				$plan['notes'][] = scg_t('Gateway %s follows %s, but the active member of the group has no limiters. Its traffic is not shaped for now.', $name, $c['follow']);
+				$plan['notes'][] = scg_t('Gateway %s follows %s, but the active member of the group has no limiters. Its traffic is not shaped for now.', $name, scg_gw_follow_label($c['follow']));
 				continue;
 			}
 		} else {
@@ -3070,7 +3115,7 @@ function scg_validate_gw($s, &$errors) {
 		if ($f !== '') {
 			if ($gws[$name]['kind'] != 'vpn') {
 				$errors[] = scg_t('%s: only VPN gateways can follow a gateway group.', $name);
-			} elseif (!isset($groups[$f])) {
+			} elseif ($f !== SCG_GW_DEFAULT && !isset($groups[$f])) {
 				$errors[] = scg_t('%s: gateway group "%s" does not exist.', $name, $f);
 			}
 			continue;

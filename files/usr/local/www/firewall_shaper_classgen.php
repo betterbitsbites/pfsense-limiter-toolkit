@@ -243,9 +243,15 @@ function gw_pipe_select($name, $sel, $pipes, $follow = array(), $selfollow = '')
 		$o .= '<option value="' . h($pn) . '"' . ($selfollow === '' && $pn === $sel ? ' selected' : '') . '>' . h($pn) . ($pd['bw'] ? ' (' . h($pd['bw']) . ')' : '') . '</option>';
 	}
 	if ($follow) {
-		$o .= '<optgroup label="' . h(scg_t('Follow a gateway group')) . '">';
+		$o .= '<optgroup label="' . h(scg_t('Follow the WAN of the tunnel')) . '">';
 		foreach ($follow as $grp => $now) {
-			$o .= '<option value="' . h('follow:' . $grp) . '" data-now="' . h($now) . '"' . ($selfollow === $grp ? ' selected' : '') . '>' . h(scg_t('follows the WAN of the tunnel (%s)', $grp)) . '</option>';
+			if ($grp === SCG_GW_DEFAULT) {
+				$dg = (string)scg_cfg_get('gateways/defaultgw4', '');
+				$lbl = scg_t('follows the default gateway of pfSense (%s)', $dg !== '' ? $dg : scg_t('automatic'));
+			} else {
+				$lbl = scg_t('follows the WAN of the tunnel (%s)', $grp);
+			}
+			$o .= '<option value="' . h('follow:' . $grp) . '" data-now="' . h($now) . '"' . ($selfollow === $grp ? ' selected' : '') . '>' . h($lbl) . '</option>';
 		}
 		$o .= '</optgroup>';
 	}
@@ -328,6 +334,9 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 <?php if ($gwmode):
 	/* Text "now: <down> / <up>" je Gateway-Gruppe fuer VPN-Gateways, die der Gruppe folgen */
 	$grpnow = array();
+	/* zuerst: Standard-Gateway der pfSense (Gruppe oder einzelnes Gateway) */
+	$fn = scg_gw_follow_now($s, SCG_GW_DEFAULT, $gwstatus);
+	$grpnow[SCG_GW_DEFAULT] = scg_t('now: %s', $fn ? $fn[0] . ' / ' . $fn[1] : scg_t('not shaped'));
 	foreach ($gwgroups as $grp => $members) {
 		$fn = scg_gw_follow_now($s, $grp, $gwstatus);
 		$grpnow[$grp] = scg_t('now: %s', $fn ? $fn[0] . ' / ' . $fn[1] : scg_t('not shaped'));
@@ -379,7 +388,7 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 			<?=h($grp)?>: <?=implode(' &middot; ', array_map(function ($m, $t) { return h(scg_t('%s (tier %s)', $m, $t)); }, array_keys($members), $members))?>
 			&ndash; <?=h(scg_t('active: %s', $ga ?? scg_t('none')))?><br>
 		<?php endforeach; ?></p>
-		<span class="help-block"><?=scg_t('Gateways with the same two limiters share them (e.g. a VPN tunnel that runs over the same line as the WAN). A VPN gateway can instead follow a gateway group: its traffic then uses the limiters of the group member that is currently active, and the rules are updated automatically when the group switches. Gateways without limiters are not shaped.')?>
+		<span class="help-block"><?=scg_t('Gateways with the same two limiters share them (e.g. a VPN tunnel that runs over the same line as the WAN). A VPN gateway can instead follow a gateway group: its traffic then uses the limiters of the group member that is currently active, and the rules are updated automatically when the group switches. Or it follows the default gateway of pfSense (System > Routing): useful for tunnels that are not bound to a gateway group, e.g. WireGuard, whose packets take the default route. Gateways without limiters are not shaped.')?>
 		<?=scg_t('Limited data volume (e.g. LTE/5G with a data plan): Autorate pings such a line only with the echo targets, once per second and not at all while the line is idle; no reflectors, no latency probes and no scheduled speed test.')?></span>
 	</div>
 </div>

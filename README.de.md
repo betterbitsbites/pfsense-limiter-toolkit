@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.9)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.10)
 
 [English](README.md) · Deutsch
 
@@ -231,7 +231,8 @@ Limiter-Paar, jeweils mit eigenem Minimum/Basiswert (Maximum = Bandbreite des
 Limiters), gelernter Basis, Verlauf und Reflektor-Auswahl, und pingt von der
 eigenen WAN-Adresse. Jedes Gateway mit Verkehr wird geregelt, auch mehrere
 gleichzeitig. Ein VPN-Gateway kann einer Gateway-Gruppe folgen (OpenVPN-Client
-über eine Failover-Gruppe). Gateways mit *Begrenztes Datenvolumen* werden nur
+über eine Failover-Gruppe) oder dem Standard-Gateway der pfSense (z. B.
+WireGuard, dessen Pakete der Standardroute folgen). Gateways mit *Begrenztes Datenvolumen* werden nur
 mit den Echo-Zielen gepingt, einmal pro Sekunde, im Leerlauf gar nicht. Der
 Moduswechsel braucht einmal einen State-Reset.
 

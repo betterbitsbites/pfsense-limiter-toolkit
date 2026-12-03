@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.10
+- Class Generator, *Limiters per gateway*: a VPN gateway can also **follow the
+  default gateway of pfSense** (System > Routing), not only a gateway group –
+  for tunnels that are not bound to a group, e.g. WireGuard, whose packets
+  take the default route. A group as default gateway → its active member; a
+  single gateway → that one; automatic or down → the gateway of the current
+  default route. The rules follow a change like with a group. The option
+  group in the list is now called *Follow the WAN of the tunnel*.
+
 ## 0.7.9
 - **Connections started from the internet are shaped** (issue #19). A port
   forward (or any connection from the internet to a host in a shaped
