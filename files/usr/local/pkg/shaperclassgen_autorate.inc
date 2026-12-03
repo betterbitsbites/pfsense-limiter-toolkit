@@ -64,6 +64,7 @@ function scg_ar_defaults() {
 		'tick' => 500,          /* ms Regeltakt */
 		'wanif' => '',          /* Durchsatz messen an: '' = automatisch (erstes WAN), 'limiter' = Limiter-Zaehler, sonst Interface */
 		'learnbase' => true,    /* Basis lernen: Leerlauf-Ziel und Startwert = zuletzt stabil laufende Rate */
+		'idlemode' => '',       /* ruhige Leitung: 'learned' (langsam ueber die gelernte Basis), 'base' / 'limiter' (schnell); '' = aus learnbase (Issue #26) */
 		'monitor' => true,      /* Latenz auch messen, wenn Autorate aus ist (fuer Limiter Live) */
 		'pingmode' => 'echo',   /* 'echo' = RTT, 'ts' = ICMP-Timestamp: Verzoegerung je Richtung */
 		'ts_country' => '',     /* Land der Reflektoren (ISO, 2 Buchstaben), '' = automatisch */
@@ -116,6 +117,23 @@ function scg_ar_settings() {
 		}
 	}
 	return $d;
+}
+
+/*
+ * Wohin eine ruhige Leitung zurueckkehrt (Issue #26): 'learned' = gelernte
+ * Basis, langsam zur Basis; 'base' = schnell zur Basis (wie cake-autorate);
+ * 'limiter' = schnell zur Bandbreite des Limiters. Alte Einstellungen ohne
+ * idlemode folgen learnbase.
+ */
+function scg_ar_idlemode($cfg) {
+	$m = (string)($cfg['idlemode'] ?? '');
+	if (!in_array($m, array('learned', 'base', 'limiter'), true)) {
+		$m = !empty($cfg['learnbase']) ? 'learned' : 'base';
+	}
+	if ($m === 'learned' && empty($cfg['learnbase'])) {
+		$m = 'base';
+	}
+	return $m;
 }
 
 /* Modus "Queues pro Gateway" aktiv? ($s = Paket-Einstellungen, sonst geladen) */
@@ -1680,6 +1698,7 @@ class SCGAutorate {
 			'lastDec' => -1e9, 'state' => 'start', 'cleanSince' => null,
 			'quietSince' => null, 'recT' => null, 'recovering' => false,
 			'learned' => $base, 'hold' => false,
+			'limbw' => scg_ar_pipe_cfg_mbit($pipe) * 1000,
 		);
 	}
 
@@ -2412,7 +2431,11 @@ class SCGAutorate {
 
 	/* Ziel im Leerlauf: gelernte oder feste Basis */
 	function idleTarget($x) {
-		return !empty($this->cfg['learnbase']) ? $x['learned'] : $x['base'];
+		$m = scg_ar_idlemode($this->cfg);
+		if ($m === 'limiter' && ($x['limbw'] ?? 0) > 0) {
+			return max($x['min'], min($x['max'], $x['limbw']));
+		}
+		return $m === 'learned' ? $x['learned'] : $x['base'];
 	}
 
 	/* Zuordnung Limitername -> dummynet-Nummer */
@@ -2677,7 +2700,8 @@ class SCGAutorate {
 					$x['state'] = 'hold';
 				}
 			} else {
-				$new = $x['shaper'] + ($this->idleTarget($x) - $x['shaper']) * 0.05;
+				/* schnelle Rueckkehr (Issue #26): ~20 % der Luecke je Takt, wenige Sekunden wie cake-autorate */
+				$new = $x['shaper'] + ($this->idleTarget($x) - $x['shaper']) * (scg_ar_idlemode($this->cfg) === 'learned' ? 0.05 : 0.2);
 				$x['state'] = 'idle';
 			}
 			$x['shaper'] = max($x['min'], min($x['max'], $new));
@@ -2742,7 +2766,8 @@ class SCGAutorate {
 			$dirs[$d] = array('pipe' => $x['pipe'], 'num' => $x['num'], 'shaper' => round($x['shaper']),
 				'achieved' => round($x['achieved']), 'min' => $x['min'], 'base' => $x['base'], 'max' => $x['max'],
 				'learned' => round($x['learned']), 'learnbase' => !empty($this->cfg['learnbase']),
-				'state' => $x['state'], 'hold' => !empty($x['hold']), 'recovering' => !empty($x['recovering']));
+				'state' => $x['state'], 'hold' => !empty($x['hold']), 'recovering' => !empty($x['recovering']),
+				'idlemode' => scg_ar_idlemode($this->cfg), 'target' => round($this->idleTarget($x)));
 		}
 		$refl = array();
 		$now = microtime(true);

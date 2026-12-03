@@ -167,7 +167,11 @@ History of changes: `CHANGELOG.md`.
 - **Learned base recovery (issue #25):** after `recoverAfter` (300 s) with
   load < 50 %, no bloat and no cut, a learned base below the configured base
   moves towards it with time constant `recoverTau` (600 s); like
-  cake-autorate's return to the base rate at low load.
+  cake-autorate's return to the base rate at low load. `idlemode`
+  (`scg_ar_idlemode`, issue #26): `learned` (above, idle step 5 % of the gap
+  per tick), `base` or `limiter` (limiter bandwidth clamped to min/max), both
+  20 % per tick; settings without `idlemode` follow `learnbase`.
+- Package version is printed below the tabs by `scg_tabs()` (issue #27).
 - **Base latency per line:** `SCGAutorate::switchLine()` keeps the base
   latency (and timestamp upload base) of every target per line (`gw:<name>`
   in gateway mode, `main` / `fo:<if>` in single mode; memory file key

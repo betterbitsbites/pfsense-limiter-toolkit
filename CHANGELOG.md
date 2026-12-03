@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.7
+- Autorate page: **When the line is quiet, return to** (issue #26) replaces
+  the checkbox "Learn base automatically": *Learned base, slowly back to the
+  base* (as in 0.7.6, default), *Base, quickly* (like cake-autorate: about
+  20 % of the gap per tick, a few seconds) or *Limiter bandwidth, quickly*
+  (the limiter's configured bandwidth, within minimum and maximum). Old
+  settings: learned base on → first option, off → *Base, quickly*. Limiter
+  Live shows the target.
+- The package version is shown below the tabs on every page of the package
+  (issue #27).
+
 ## 0.7.6
 - Autorate: the learned base returns to the base while the line is quiet
   (issue #25). After 5 min with little load (< 50 %), no congestion and no

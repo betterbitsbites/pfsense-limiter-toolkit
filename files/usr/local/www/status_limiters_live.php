@@ -380,7 +380,6 @@ if ($expire !== null && $expire !== 0) {
 			</span>
 			<button type="button" class="btn btn-sm btn-default" id="scg_pause"><i class="fa-solid fa-pause"></i> <?=scg_t('Pause')?></button>
 			<span id="scg_status" class="text-muted"></span>
-			<small class="text-muted pull-right" style="margin-top:6px" title="pfSense-pkg-ShaperClassGen">ShaperClassGen <?=htmlspecialchars(SCG_VERSION)?></small>
 		</form>
 		<p class="help-block" style="margin-bottom:0"><?=scg_t('Rates are calculated from the difference between two queries of <code>dnctl</code> and the interface counters. Bar = share of the limiter bandwidth.<br><b>Limiter set correctly?</b> Check with downloads in two interfaces whether the split matches the weights. If both share about equally despite different weights, the limiter is still too high.')?></p>
 	</div>
@@ -1296,7 +1295,7 @@ events.push(function() {
 				'<small class="text-muted">' + fmtRate(x.min * 1000) + ' &hellip; ' + fmtRate(x.max * 1000) + ', ' +
 				(x.learnbase ? '<span title="' + esc(t('Start value of the next transfer: the rate that last ran under load without congestion')) + '">' + t('learned base') + ' ' + fmtRate(x.learned * 1000) + '</span>' +
 					(x.recovering ? ' <span title="' + esc(t('Line idle without congestion: the learned base returns slowly to the base')) + '">(' + t('recovering') + ')</span>' : '')
-					: t('Base') + ' ' + fmtRate(x.base * 1000)) + ' &middot; ' +
+					: (x.idlemode === 'limiter' ? t('quiet line: limiter') + ' ' + fmtRate((x.target || x.max) * 1000) : t('Base') + ' ' + fmtRate(x.base * 1000))) + ' &middot; ' +
 				esc(STATES[x.state] !== undefined ? STATES[x.state] : x.state) + '</small>' +
 				'<svg class="scg-spark" viewBox="0 0 300 60" preserveAspectRatio="none">' +
 				'<path class="ach" d="' + sparkPath(hist.map(function(v) { return v[1]; }), mx, 300, 60, true) + '"/>' +

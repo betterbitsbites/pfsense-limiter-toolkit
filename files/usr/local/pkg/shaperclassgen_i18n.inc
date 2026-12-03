@@ -56,6 +56,11 @@ function scg_tabs($active) {
 	$tabs[] = array("Speedtest", $active === 'speedtest', "status_speedtest.php");
 	$tabs[] = array("Limiter Info", false, "diag_limiter_info.php");
 	display_top_tabs($tabs);
+	/* Paketversion auf allen Seiten des Pakets (Issue #27) */
+	if (defined('SCG_VERSION')) {
+		echo '<div class="text-muted text-right" style="font-size:11px;margin:-14px 2px 6px" title="pfSense-pkg-ShaperClassGen">ShaperClassGen ' .
+			htmlspecialchars(SCG_VERSION) . '</div>';
+	}
 }
 
 function scg_dict_de() {
@@ -279,6 +284,13 @@ function scg_dict_de() {
 		'Start value of the next transfer: the rate that last ran under load without congestion' => 'Startwert der nächsten Übertragung: die Rate, die zuletzt unter Last ohne Stau lief',
 		'learned base' => 'gelernte Basis',
 		'recovering' => 'kehrt zurück',
+		'When the line is quiet, return to' => 'Bei ruhiger Leitung zurück zu',
+		'Learned base, slowly back to the base (recommended)' => 'Gelernter Basis, langsam zurück zur Basis (empfohlen)',
+		'Base, quickly (like cake-autorate on OpenWrt)' => 'Basis, schnell (wie cake-autorate unter OpenWrt)',
+		'Limiter bandwidth, quickly' => 'Limiter-Bandbreite, schnell',
+		'Learned base' => 'Gelernte Basis',
+		'quiet line: limiter' => 'ruhige Leitung: Limiter',
+		'<b>Base, quickly</b>: as soon as the line carries little load without congestion, the limit returns to the base within a few seconds, like cake-autorate on OpenWrt. <b>Limiter bandwidth, quickly</b>: the same, but back to the bandwidth configured in the limiter (Firewall > Traffic Shaper > Limiters), within minimum and maximum. A quick return gives the next transfer the full rate at once; on a congested line it fills the modem buffer for a few seconds until Autorate cuts again.' => '<b>Basis, schnell</b>: Sobald die Leitung wenig Last ohne Stau hat, kehrt das Limit innerhalb weniger Sekunden zur Basis zurück, wie bei cake-autorate unter OpenWrt. <b>Limiter-Bandbreite, schnell</b>: genauso, aber zurück zur im Limiter eingestellten Bandbreite (Firewall > Traffic Shaper > Limiters), innerhalb von Minimum und Maximum. Schnelle Rückkehr gibt der nächsten Übertragung sofort die volle Rate; bei gestauter Leitung füllt sie für ein paar Sekunden den Modempuffer, bis Autorate wieder senkt.',
 		'Line idle without congestion: the learned base returns slowly to the base' => 'Leitung ruhig ohne Stau: die gelernte Basis kehrt langsam zur Basis zurück',
 		'not shaped' => 'nicht geshapt',
 		'VPN tunnels (included in WAN)' => 'VPN-Tunnel (im WAN enthalten)',
@@ -347,7 +359,6 @@ function scg_dict_de() {
 		'Base (Mbit/s)' => 'Basis (Mbit/s)',
 		'Maximum (Mbit/s)' => 'Maximum (Mbit/s)',
 		'<b>Minimum</b>: never lowered below this. Do not set it too high: if the line breaks down (e.g. during cable network faults), Autorate must be able to go below the actual rate. <b>Base</b>: start value and target when idle (with a learned base only for the very first run). <b>Maximum</b>: upper limit, typically the value at which the limiter prioritizes cleanly on a good line. Empty fields are prefilled from the limiter bandwidth when a limiter is selected (5 %% but at least 1 Mbit/s / 100 %% / 100 %%, upload base 50 %%); your own values are kept. <b>From limiter</b> recalculates all three values, because the limiter is usually already set to the value that prioritizes cleanly on a good line.' => '<b>Minimum</b>: darunter wird nie gesenkt. Nicht zu hoch wählen: Bricht die Leitung ein (etwa bei Störungen im Kabelnetz), muss Autorate unter die tatsächliche Rate kommen können. <b>Basis</b>: Startwert und Ziel im Leerlauf (mit gelernter Basis nur für den allerersten Lauf). <b>Maximum</b>: obere Grenze, typischerweise der Wert, mit dem der Limiter bei guter Leitung sauber priorisiert. Leere Felder werden beim Auswählen eines Limiters aus dessen Bandbreite vorbelegt (5 %%, mindestens 1 Mbit/s / 100 %% / 100 %%, Upload-Basis 50 %%); eigene Werte bleiben dabei stehen. <b>Aus Limiter</b> berechnet alle drei Werte neu, weil der Limiter meist schon auf den Wert eingestellt ist, der bei guter Leitung sauber priorisiert.',
-		'Learn base automatically (recommended)' => 'Basis automatisch lernen (empfohlen)',
 		'Autorate remembers the rate that last ran under load without congestion for a while, and starts the next upload or download there. After a congestion the learned base drops immediately. After 5 minutes of quiet line (little load, no congestion) it returns slowly to the base entered above (about 30 minutes), so a congestion from hours ago does not slow down the next transfer.' => 'Autorate merkt sich die Rate, die zuletzt eine Weile unter Last ohne Stau lief, und startet den nächsten Upload oder Download dort. Nach einem Stau fällt die gelernte Basis sofort mit. Nach 5 Minuten ruhiger Leitung (wenig Last, kein Stau) kehrt sie langsam zur oben eingetragenen Basis zurück (etwa 30 Minuten), damit ein Stau von vor Stunden den nächsten Transfer nicht bremst.',
 		'<b>Why a cautious start value?</b> If the start value is too high, every new transfer first fills the buffer in the modem until Autorate reacts. These seconds of high ping hit everyone: calls, games, page loads and running downloads. If it is too low, only the one transfer starts a little slower and ramps up within seconds. A few seconds of slower uploading for one is the much smaller price than a few seconds of congestion for all. This is especially true for the upload of cable connections, whose modem buffers are large.' => '<b>Warum ein vorsichtiger Startwert?</b> Ist der Startwert zu hoch, füllt jede neue Übertragung zuerst den Puffer im Modem, bis Autorate reagiert. Diese Sekunden mit hohem Ping treffen alle: Telefonate, Spiele, Seitenaufrufe und laufende Downloads. Ist er zu niedrig, startet nur diese eine Übertragung etwas langsamer und regelt sich in Sekunden hoch. Ein paar Sekunden langsameres Hochladen für einen Einzelnen ist der deutlich geringere Preis als ein paar Sekunden Stau für alle. Das gilt besonders für den Upload bei Kabelanschlüssen, deren Modem-Puffer groß sind.',
 		'Measurement and control' => 'Messung und Regelung',

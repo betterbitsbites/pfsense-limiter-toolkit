@@ -83,7 +83,9 @@ if ($_POST) {
 		}
 	} else {
 		$a['enable'] = !empty($_POST['enable']);
-		$a['learnbase'] = !empty($_POST['learnbase']);
+		$im = (string)($_POST['idlemode'] ?? 'learned');
+		$a['idlemode'] = in_array($im, array('learned', 'base', 'limiter'), true) ? $im : 'learned';
+		$a['learnbase'] = ($a['idlemode'] === 'learned');
 		$a['monitor'] = !empty($_POST['monitor']);
 		if (!$gwmode) {
 			foreach (array('down', 'up') as $d) {
@@ -409,10 +411,13 @@ function dir_rows($d, $label, $a, $pipes) {
 		</table>
 		<?php endif; ?>
 		<p class="help-block"><?=scg_t('<b>Minimum</b>: never lowered below this. Do not set it too high: if the line breaks down (e.g. during cable network faults), Autorate must be able to go below the actual rate. <b>Base</b>: start value and target when idle (with a learned base only for the very first run). <b>Maximum</b>: upper limit, typically the value at which the limiter prioritizes cleanly on a good line. Empty fields are prefilled from the limiter bandwidth when a limiter is selected (5 %% but at least 1 Mbit/s / 100 %% / 100 %%, upload base 50 %%); your own values are kept. <b>From limiter</b> recalculates all three values, because the limiter is usually already set to the value that prioritizes cleanly on a good line.', '')?></p>
-		<div class="checkbox" style="margin-top:12px">
-			<label><input type="checkbox" name="learnbase" value="1" <?=!empty($a['learnbase']) ? 'checked' : ''?>> <b><?=scg_t('Learn base automatically (recommended)')?></b></label>
-		</div>
-		<p class="help-block"><?=scg_t('Autorate remembers the rate that last ran under load without congestion for a while, and starts the next upload or download there. After a congestion the learned base drops immediately. After 5 minutes of quiet line (little load, no congestion) it returns slowly to the base entered above (about 30 minutes), so a congestion from hours ago does not slow down the next transfer.')?></p>
+		<?php $imode = scg_ar_idlemode($a); ?>
+		<div style="margin-top:12px"><b><?=scg_t('When the line is quiet, return to')?></b></div>
+		<div class="radio" style="margin-top:4px"><label><input type="radio" name="idlemode" value="learned" <?=$imode === 'learned' ? 'checked' : ''?>> <?=scg_t('Learned base, slowly back to the base (recommended)')?></label></div>
+		<div class="radio"><label><input type="radio" name="idlemode" value="base" <?=$imode === 'base' ? 'checked' : ''?>> <?=scg_t('Base, quickly (like cake-autorate on OpenWrt)')?></label></div>
+		<div class="radio"><label><input type="radio" name="idlemode" value="limiter" <?=$imode === 'limiter' ? 'checked' : ''?>> <?=scg_t('Limiter bandwidth, quickly')?></label></div>
+		<p class="help-block"><?=scg_t('<b>Base, quickly</b>: as soon as the line carries little load without congestion, the limit returns to the base within a few seconds, like cake-autorate on OpenWrt. <b>Limiter bandwidth, quickly</b>: the same, but back to the bandwidth configured in the limiter (Firewall > Traffic Shaper > Limiters), within minimum and maximum. A quick return gives the next transfer the full rate at once; on a congested line it fills the modem buffer for a few seconds until Autorate cuts again.')?></p>
+		<p class="help-block"><b><?=scg_t('Learned base')?></b>: <?=scg_t('Autorate remembers the rate that last ran under load without congestion for a while, and starts the next upload or download there. After a congestion the learned base drops immediately. After 5 minutes of quiet line (little load, no congestion) it returns slowly to the base entered above (about 30 minutes), so a congestion from hours ago does not slow down the next transfer.')?></p>
 		<div class="alert alert-info" style="margin-bottom:10px"><?=scg_t('<b>Why a cautious start value?</b> If the start value is too high, every new transfer first fills the buffer in the modem until Autorate reacts. These seconds of high ping hit everyone: calls, games, page loads and running downloads. If it is too low, only the one transfer starts a little slower and ramps up within seconds. A few seconds of slower uploading for one is the much smaller price than a few seconds of congestion for all. This is especially true for the upload of cable connections, whose modem buffers are large.')?></div>
 		<?=scg_limiter_hint_html()?>
 	</div>
