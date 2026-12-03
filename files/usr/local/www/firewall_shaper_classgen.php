@@ -261,6 +261,13 @@ function gw_pipe_select($name, $sel, $pipes, $follow = array(), $selfollow = '')
 /* Hinweis unter einem VPN-Gateway: erkannter Transport und empfohlene Einstellung (issue #29) */
 function gw_vpn_hint($gname, $c, $s, $gws) {
 	$t = scg_gw_vpn_transport($gws[$gname] ?? array(), $gws);
+	if ($t['server']) {
+		/* OpenVPN-Server: nur Information, keine Warnung (issue #30) */
+		$txt = $t['gw'] !== ''
+			? scg_t('OpenVPN server, bound to %s. To shape its tunnel, use the limiters of %s.', $gws[$t['gw']]['descr'] ?? $t['gw'], $t['gw'])
+			: scg_t('OpenVPN server. To shape its tunnel, use the limiters of the WAN it runs over.');
+		return '<div class="help-block" style="margin:4px 0 0;max-width:420px"><small>' . h($txt) . '</small></div>';
+	}
 	if ($t['type'] === 'wireguard') {
 		$txt = scg_t('WireGuard: its packets take the default route. Recommended: follow the default gateway of pfSense.');
 	} elseif ($t['type'] === 'openvpn' && $t['gw'] !== '') {

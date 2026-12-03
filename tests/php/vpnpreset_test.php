@@ -31,7 +31,16 @@ check($p['follow'] === '' && $p['down'] === 'LimDown' && $p['up'] === 'LimUp', '
 $config['openvpn']['openvpn-client'][0]['vpnid'] = '7';
 check(scg_gw_vpn_transport($gws['GW_VPN'], $gws)['follow'] === SCG_GW_DEFAULT, 'unknown client: default gateway');
 
-check(scg_gw_vpn_transport(array('real' => 'tun_wg1'), $gws) === array('type' => 'wireguard', 'bind' => '', 'follow' => SCG_GW_DEFAULT, 'gw' => ''), 'WireGuard: default gateway');
+check(scg_gw_vpn_transport(array('real' => 'tun_wg1'), $gws) === array('type' => 'wireguard', 'bind' => '', 'follow' => SCG_GW_DEFAULT, 'gw' => '', 'server' => false), 'WireGuard: default gateway');
+
+/* OpenVPN server (issue #30): detected, preset not shaped */
+$config['openvpn']['openvpn-server'] = array(array('vpnid' => '12', 'interface' => 'wan'));
+$srv = array('real' => 'ovpns12', 'kind' => 'vpn');
+$t = scg_gw_vpn_transport($srv, $gws);
+check($t['server'] && $t['gw'] === 'GW_WAN', 'OpenVPN server bound to WAN detected');
+$gws2 = $gws + array('GW_SRV' => $srv);
+$p = scg_gw_vpn_preset('GW_SRV', $cur, $gws2);
+check($p === array('down' => '', 'up' => '', 'cap' => false, 'follow' => ''), 'OpenVPN server: preset not shaped');
 
 $config['openvpn']['openvpn-client'][0] = array('vpnid' => '1', 'interface' => 'GRP_FAILOVER');
 $s = scg_load_settings();

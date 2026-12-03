@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.11)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.12)
 
 [English](README.md) · Deutsch
 
@@ -247,6 +247,7 @@ einen Hinweis:
 | OpenVPN-Client, *Interface* = ein WAN | die Limiter dieses WANs |
 | OpenVPN-Client, *Interface* = any | dem Standard-Gateway der pfSense folgen |
 | WireGuard | dem Standard-Gateway der pfSense folgen |
+| OpenVPN-**Server** (z. B. Fernzugang) | standardmäßig nicht geshapt; zum Shapen die Limiter des WANs wählen |
 
 Bei OpenVPN mit Failover-Gruppe als *Interface* des Clients besser die Gruppe
 wählen (VPN > OpenVPN > Clients) statt *any*: dann startet pfSense den Client

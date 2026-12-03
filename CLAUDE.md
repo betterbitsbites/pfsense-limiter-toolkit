@@ -186,6 +186,8 @@ History of changes: `CHANGELOG.md`.
   limiters, `any`/unknown/WireGuard → `SCG_GW_DEFAULT`. `scg_gw_vpn_preset()`
   is used by `scg_gw_prefill()` and for VPN gateways missing in the settings;
   the page shows the recommendation per VPN gateway.
+  OpenVPN servers (`server` = true): preset not shaped, hint without
+  warning (issue #30).
 - Package version is printed below the tabs by `scg_tabs()` (issue #27).
 - **Follow the default gateway:** `follow` = `SCG_GW_DEFAULT` (`@default`);
   `scg_gw_group_active()` resolves it via `scg_gw_default_active()`

@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.11');
+define('SCG_VERSION', '0.7.12');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2959,11 +2959,13 @@ function scg_gw_prefill($s) {
  *  - OpenVPN an ein WAN-Interface (oder eine VIP darauf) gebunden: Limiter
  *    dieses WAN-Gateways
  *  - OpenVPN "any", WireGuard, Rest: dem Standard-Gateway folgen
+ * 'server' => true bei OpenVPN-Servern (ovpns): Voreinstellung ungeshapt,
+ * Hinweis ohne Warnung (issue #30).
  */
 function scg_gw_vpn_transport($g, $gws = null) {
 	$gws = $gws ?? scg_gateways();
 	$real = (string)($g['real'] ?? '');
-	$r = array('type' => 'other', 'bind' => '', 'follow' => SCG_GW_DEFAULT, 'gw' => '');
+	$r = array('type' => 'other', 'bind' => '', 'follow' => SCG_GW_DEFAULT, 'gw' => '', 'server' => false);
 	if (preg_match('/^(wg\d|tun_wg)/', $real)) {
 		$r['type'] = 'wireguard';
 		return $r;
@@ -2972,6 +2974,7 @@ function scg_gw_vpn_transport($g, $gws = null) {
 		return $r;
 	}
 	$r['type'] = 'openvpn';
+	$r['server'] = ($m[1] === 's');
 	$bind = null;
 	foreach ((array)scg_cfg_get($m[1] === 'c' ? 'openvpn/openvpn-client' : 'openvpn/openvpn-server', array()) as $c) {
 		if (is_array($c) && (string)($c['vpnid'] ?? '') === $m[2]) {
@@ -3009,6 +3012,10 @@ function scg_gw_vpn_transport($g, $gws = null) {
 function scg_gw_vpn_preset($name, $cur, $gws = null) {
 	$gws = $gws ?? scg_gateways();
 	$t = scg_gw_vpn_transport($gws[$name] ?? array(), $gws);
+	if ($t['server']) {
+		/* OpenVPN-Server (Fernzugang): bewusst ungeshapt starten (issue #30) */
+		return array('down' => '', 'up' => '', 'cap' => false, 'follow' => '');
+	}
 	if ($t['gw'] !== '') {
 		$w = $cur[$t['gw']] ?? array();
 		return array('down' => (string)($w['down'] ?? ''), 'up' => (string)($w['up'] ?? ''), 'cap' => false, 'follow' => '');

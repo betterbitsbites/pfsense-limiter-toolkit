@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.12
+- Class Generator, *Limiters per gateway* (issue #30): OpenVPN **server**
+  tunnels (e.g. remote access) are often left unshaped on purpose. Their hint
+  is now information only (which WAN the tunnel runs over, which limiters
+  would shape it), without the "current setting differs" warning, and new
+  server gateways start as *not shaped*.
+
 ## 0.7.11
 - Class Generator, *Limiters per gateway* (issue #29): VPN gateways get the
   setting that fits their tunnel. OpenVPN client with a gateway group as

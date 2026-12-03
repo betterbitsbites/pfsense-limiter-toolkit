@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.11) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.12) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -210,6 +210,7 @@ gateway's tunnel is carried, preselects the matching setting the first time
 | OpenVPN client, *Interface* = one WAN | the limiters of that WAN |
 | OpenVPN client, *Interface* = any | follow the default gateway of pfSense |
 | WireGuard | follow the default gateway of pfSense |
+| OpenVPN **server** (e.g. remote access) | not shaped by default; pick the WAN's limiters to shape it |
 
 For OpenVPN with a failover group, set the client's *Interface* to the group
 (VPN > OpenVPN > Clients) rather than *any*: pfSense then restarts the client
