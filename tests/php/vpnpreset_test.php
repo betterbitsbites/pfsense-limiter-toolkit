@@ -1,5 +1,5 @@
 <?php
-/* VPN gateways: transport detection and preset (issue #29) */
+/* VPN gateways: transport detection (issue #29); new gateways start not shaped (issue #34) */
 require __DIR__ . '/_boot.php';
 global $config;
 $savedgw = $config['gateways'] ?? null;
@@ -18,43 +18,39 @@ $cur = array('GW_WAN' => array('down' => 'LimDown', 'up' => 'LimUp', 'cap' => fa
 $config['openvpn'] = array('openvpn-client' => array(array('vpnid' => '1', 'interface' => 'GRP_FAILOVER')));
 $t = scg_gw_vpn_transport($gws['GW_VPN'], $gws);
 check($t['type'] === 'openvpn' && $t['follow'] === 'GRP_FAILOVER', 'OpenVPN over a group: follow the group');
-check(scg_gw_vpn_preset('GW_VPN', $cur, $gws)['follow'] === 'GRP_FAILOVER', 'preset follows the group');
 
 $config['openvpn']['openvpn-client'][0]['interface'] = 'any';
 $t = scg_gw_vpn_transport($gws['GW_VPN'], $gws);
 check($t['bind'] === 'any' && $t['follow'] === SCG_GW_DEFAULT, 'OpenVPN on any: follow the default gateway');
 
 $config['openvpn']['openvpn-client'][0]['interface'] = 'wan';
-$p = scg_gw_vpn_preset('GW_VPN', $cur, $gws);
-check($p['follow'] === '' && $p['down'] === 'LimDown' && $p['up'] === 'LimUp', 'OpenVPN bound to WAN: shares its limiters');
+$t = scg_gw_vpn_transport($gws['GW_VPN'], $gws);
+check($t['follow'] === '' && $t['gw'] === 'GW_WAN', 'OpenVPN bound to WAN: recommends its limiters');
 
 $config['openvpn']['openvpn-client'][0]['vpnid'] = '7';
 check(scg_gw_vpn_transport($gws['GW_VPN'], $gws)['follow'] === SCG_GW_DEFAULT, 'unknown client: default gateway');
 
 check(scg_gw_vpn_transport(array('real' => 'tun_wg1'), $gws) === array('type' => 'wireguard', 'bind' => '', 'follow' => SCG_GW_DEFAULT, 'gw' => '', 'server' => false), 'WireGuard: default gateway');
 
-/* OpenVPN server (issue #30): detected, preset not shaped */
+/* OpenVPN server (issue #30): detected */
 $config['openvpn']['openvpn-server'] = array(array('vpnid' => '12', 'interface' => 'wan'));
 $srv = array('real' => 'ovpns12', 'kind' => 'vpn');
 $t = scg_gw_vpn_transport($srv, $gws);
 check($t['server'] && $t['gw'] === 'GW_WAN', 'OpenVPN server bound to WAN detected');
-$gws2 = $gws + array('GW_SRV' => $srv);
-$p = scg_gw_vpn_preset('GW_SRV', $cur, $gws2);
-check($p === array('down' => '', 'up' => '', 'cap' => false, 'follow' => ''), 'OpenVPN server: preset not shaped');
 
 $config['openvpn']['openvpn-client'][0] = array('vpnid' => '1', 'interface' => 'GRP_FAILOVER');
 $s = scg_load_settings();
 $pf = scg_gw_prefill($s);
-check(($pf['GW_VPN']['follow'] ?? '') === 'GRP_FAILOVER', 'first run: VPN gateway preset follows the group');
+check(($pf['GW_VPN'] ?? null) === array('down' => '', 'up' => '', 'cap' => false, 'follow' => ''), 'first run: VPN gateway starts not shaped');
 check(($pf['GW_LTE']['down'] ?? 'x') === '', 'first run: backup WAN stays empty');
 
-/* new install (issue #31): queues per gateway, VPN preset */
+/* new install (issue #31): queues per gateway, VPN not shaped (issue #34) */
 $savedset = scg_cfg_get(SCG_CFG, '');
 $bk = @file_get_contents(SCG_BACKUP);
 scg_cfg_set(SCG_CFG, '');
 @unlink(SCG_BACKUP);
 $n = scg_load_settings();
-check($n['mode'] === 'gateway' && ($n['gw']['GW_VPN']['follow'] ?? '') === 'GRP_FAILOVER', 'new install: queues per gateway, VPN preset');
+check($n['mode'] === 'gateway' && ($n['gw']['GW_VPN']['follow'] ?? 'x') === '' && ($n['gw']['GW_VPN']['down'] ?? 'x') === '', 'new install: queues per gateway, VPN not shaped');
 scg_cfg_set(SCG_CFG, $savedset);
 if ($bk !== false) { file_put_contents(SCG_BACKUP, $bk); }
 

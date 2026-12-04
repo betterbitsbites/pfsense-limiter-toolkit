@@ -225,7 +225,7 @@ $pf = $single;
 $pf['vlans'][] = array('if' => 'opt3', 'enable' => true, 'tag' => 'DMZ', 'factor' => 0.2, 'down' => 'Backup_Down', 'up' => 'Backup_Up');
 $g = scg_gw_prefill($pf);
 check($g['GW_WAN'] === array('down' => 'LimDown', 'up' => 'LimUp', 'cap' => false, 'follow' => '') &&
-	$g['GW_VPN'] === array('down' => '', 'up' => '', 'cap' => false, 'follow' => SCG_GW_DEFAULT) && $g['GW_LTE']['down'] === '', 'prefill: default gateway gets the most used limiters');
+	$g['GW_VPN'] === array('down' => '', 'up' => '', 'cap' => false, 'follow' => '') && $g['GW_LTE']['down'] === '', 'prefill: default gateway gets the most used limiters, VPN not shaped');
 $config['gateways']['gateway_item'][0]['defaultgw'] = false;
 $config['gateways']['defaultgw4'] = 'GRP_FAILOVER';
 $g = scg_gw_prefill($pf);

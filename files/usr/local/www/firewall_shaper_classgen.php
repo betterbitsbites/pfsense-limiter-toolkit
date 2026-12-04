@@ -330,7 +330,10 @@ function gw_vpn_hint($gname, $c, $s, $gws) {
 	} else {
 		$txt = scg_t('Recommended: follow the default gateway of pfSense, if the tunnel\'s packets take the default route; otherwise follow the gateway group or use the limiters of the WAN it runs over.');
 	}
-	if ($t['gw'] !== '') {
+	if (($c['follow'] ?? '') === '' && ($c['down'] ?? '') === '' && ($c['up'] ?? '') === '') {
+		/* bewusst ungeshapt: Empfehlung nur als Information (issue #34) */
+		$ok = true;
+	} elseif ($t['gw'] !== '') {
 		$w = $s['gw'][$t['gw']] ?? array();
 		$ok = ($c['follow'] ?? '') === '' && ($c['down'] ?? '') === ($w['down'] ?? '') && ($c['up'] ?? '') === ($w['up'] ?? '') && ($c['down'] ?? '') !== '';
 	} else {
@@ -441,9 +444,9 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 			<tbody>
 			<?php foreach ($gateways as $gname => $g):
 				$isvpn = ($g['kind'] == 'vpn');
-				if ($isvpn && !is_array($s['gw'][$gname] ?? null)) {
-					/* neues VPN-Gateway: Voreinstellung nach Transport (issue #29) */
-					$s['gw'][$gname] = scg_gw_vpn_preset($gname, (array)$s['gw'], $gateways);
+				if (!is_array($s['gw'][$gname] ?? null)) {
+					/* neues Gateway: ungeshapt, die Empfehlung steht im Hinweis (issue #34) */
+					$s['gw'][$gname] = array('down' => '', 'up' => '', 'cap' => false, 'follow' => '');
 				}
 				$c = is_array($s['gw'][$gname] ?? null) ? $s['gw'][$gname] : array();
 				$vpnhint = $isvpn ? gw_vpn_hint($gname, $c, $s, $gateways) : '';

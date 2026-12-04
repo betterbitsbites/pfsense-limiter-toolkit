@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.15) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.16) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -236,8 +236,11 @@ and not at all while idle. Switching the mode needs one state reset. New
 installs start in this mode; existing settings keep theirs.
 
 **VPN tunnels: which setting?** The Class Generator detects how each VPN
-gateway's tunnel is carried, preselects the matching setting the first time
-(and for new VPN gateways) and shows a hint below the gateway:
+gateway's tunnel is carried and shows the recommended setting below the
+gateway. New gateways start **not shaped**, so nothing is shaped by accident
+(on a fresh install only the WAN of the default route gets limiters); pick
+the recommended setting for the tunnels you use. The hint turns yellow only
+when a shaped gateway differs from the recommendation:
 
 | Tunnel | Setting in ShaperClassGen |
 |---|---|
@@ -245,7 +248,7 @@ gateway's tunnel is carried, preselects the matching setting the first time
 | OpenVPN client, *Interface* = one WAN | the limiters of that WAN |
 | OpenVPN client, *Interface* = any | follow the default gateway of pfSense |
 | WireGuard | follow the default gateway of pfSense |
-| OpenVPN **server** (e.g. remote access) | not shaped by default; pick the WAN's limiters to shape it |
+| OpenVPN **server** (e.g. remote access) | usually not shaped; pick the WAN's limiters to shape it |
 
 For OpenVPN with a failover group, set the client's *Interface* to the group
 (VPN > OpenVPN > Clients) rather than *any*: pfSense then restarts the client

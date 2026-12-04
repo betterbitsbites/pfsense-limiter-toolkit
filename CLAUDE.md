@@ -183,10 +183,11 @@ History of changes: `CHANGELOG.md`.
 - **VPN transport (issue #29):** `scg_gw_vpn_transport()` reads the OpenVPN
   client/server `interface` (by vpnid from `ovpnc<n>`/`ovpns<n>`, VIPs resolved
   to their interface): group → follow it, WAN interface → share that WAN's
-  limiters, `any`/unknown/WireGuard → `SCG_GW_DEFAULT`. `scg_gw_vpn_preset()`
-  is used by `scg_gw_prefill()` and for VPN gateways missing in the settings;
-  the page shows the recommendation per VPN gateway.
-  OpenVPN servers (`server` = true): preset not shaped, hint without
+  limiters, `any`/unknown/WireGuard → `SCG_GW_DEFAULT`. The page shows it as
+  the recommendation per VPN gateway; nothing is preset: gateways missing in
+  the settings and all non-default gateways in `scg_gw_prefill()` start not
+  shaped, the hint is only yellow for a shaped gateway that differs (issue #34).
+  OpenVPN servers (`server` = true): info hint without
   warning (issue #30).
 - **Fewer rules (issue #32):** `scg_port_alias_specs()` turns the port
   entries of each class into port aliases `SCG_P_<class>_<TCP|UDP|TU>[_SRC]`

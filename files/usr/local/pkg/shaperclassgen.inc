@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.15');
+define('SCG_VERSION', '0.7.16');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -3336,12 +3336,7 @@ function scg_gw_prefill($s) {
 		$on = isset($def[$name]) && $down !== '';
 		$out[$name] = array('down' => $on ? $down : '', 'up' => $on ? $up : '', 'cap' => false, 'follow' => '');
 	}
-	/* VPN-Gateways: wie der Tunnel transportiert wird (issue #29) */
-	foreach ($gws as $name => $g) {
-		if ($g['kind'] === 'vpn') {
-			$out[$name] = scg_gw_vpn_preset($name, $out, $gws);
-		}
-	}
+	/* alle anderen Gateways (auch VPN) starten ungeshapt; die Empfehlung zeigt die Seite (issue #34) */
 	return $out;
 }
 
@@ -3402,21 +3397,6 @@ function scg_gw_vpn_transport($g, $gws = null) {
 		}
 	}
 	return $r;
-}
-
-/* Voreinstellung eines VPN-Gateways aus scg_gw_vpn_transport(); $cur = gw-Einstellungen der WANs */
-function scg_gw_vpn_preset($name, $cur, $gws = null) {
-	$gws = $gws ?? scg_gateways();
-	$t = scg_gw_vpn_transport($gws[$name] ?? array(), $gws);
-	if ($t['server']) {
-		/* OpenVPN-Server (Fernzugang): bewusst ungeshapt starten (issue #30) */
-		return array('down' => '', 'up' => '', 'cap' => false, 'follow' => '');
-	}
-	if ($t['gw'] !== '') {
-		$w = $cur[$t['gw']] ?? array();
-		return array('down' => (string)($w['down'] ?? ''), 'up' => (string)($w['up'] ?? ''), 'cap' => false, 'follow' => '');
-	}
-	return array('down' => '', 'up' => '', 'cap' => false, 'follow' => $t['follow']);
 }
 
 /* Beim Anwenden benutzte Paare der 'follow'-Gateways (null = Datei entfernen) */

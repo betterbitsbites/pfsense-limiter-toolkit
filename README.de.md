@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.15)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.16)
 
 [English](README.md) · Deutsch
 
@@ -238,9 +238,12 @@ Moduswechsel braucht einmal einen State-Reset. Neue Installationen starten in
 diesem Modus; vorhandene Einstellungen behalten ihren.
 
 **VPN-Tunnel: welche Einstellung?** Der Klassen-Generator erkennt, wie der
-Tunnel eines VPN-Gateways transportiert wird, wählt beim ersten Mal (und bei
-neuen VPN-Gateways) die passende Einstellung vor und zeigt unter dem Gateway
-einen Hinweis:
+Tunnel eines VPN-Gateways transportiert wird, und zeigt die empfohlene
+Einstellung unter dem Gateway. Neue Gateways starten **nicht geshapt**, damit
+nichts versehentlich geshapt wird (bei einer Neuinstallation bekommt nur das
+WAN der Standardroute Limiter); für die genutzten Tunnel die Empfehlung
+wählen. Gelb wird der Hinweis nur, wenn ein geshaptes Gateway von der
+Empfehlung abweicht:
 
 | Tunnel | Einstellung in ShaperClassGen |
 |---|---|
@@ -248,7 +251,7 @@ einen Hinweis:
 | OpenVPN-Client, *Interface* = ein WAN | die Limiter dieses WANs |
 | OpenVPN-Client, *Interface* = any | dem Standard-Gateway der pfSense folgen |
 | WireGuard | dem Standard-Gateway der pfSense folgen |
-| OpenVPN-**Server** (z. B. Fernzugang) | standardmäßig nicht geshapt; zum Shapen die Limiter des WANs wählen |
+| OpenVPN-**Server** (z. B. Fernzugang) | meist nicht geshapt; zum Shapen die Limiter des WANs wählen |
 
 Bei OpenVPN mit Failover-Gruppe als *Interface* des Clients besser die Gruppe
 wählen (VPN > OpenVPN > Clients) statt *any*: dann startet pfSense den Client

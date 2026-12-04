@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.16
+- **New gateways start not shaped** (issue #34). Gateways missing from the
+  settings (e.g. a newly added VPN tunnel) no longer get the recommended
+  setting automatically, so unused tunnels are not shaped by accident. A fresh
+  install gives limiters only to the WAN of the default route. The
+  recommendation stays visible below each VPN gateway; for a gateway that is
+  not shaped it is plain info, yellow only when a shaped gateway differs.
+
 ## 0.7.15
 - **Templates for games, applications and peer-to-peer** (issue #33): add
   entries yourself without a package update. Class Generator > *Templates*:
