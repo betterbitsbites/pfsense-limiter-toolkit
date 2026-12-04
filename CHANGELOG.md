@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.18
+- **Follow refresh skips deleted gateways and interfaces** (issue #35): when
+  the Autorate service rewrites gateway rules after a group failover, only
+  gateways and interfaces that exist right now get rules. Settings of deleted
+  ones are skipped, dropped from the follow file, logged once per refresh and
+  still reported as orphaned in the Class Generator; never created again.
+
 ## 0.7.17
 - **Orphaned objects** (issue #35): generated rules, queues and settings
   entries of interfaces or gateways deleted in pfSense are detected. The

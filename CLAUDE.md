@@ -210,7 +210,9 @@ History of changes: `CHANGELOG.md`.
   exist (`scg_if_existing()`, `scg_gw_existing()` incl. disabled gateways).
   `scg_remove_orphans()` drops the settings entries and runs `scg_apply()`
   (or `scg_remove_all()` if nothing is left). `scg_build_plan()` filters
-  `vlans` to existing interfaces first.
+  `vlans` to existing interfaces first; `scg_gw_follow_refresh()` drops
+  deleted gateways from the follow file, builds only from existing ones and
+  logs skipped settings (orphaned) – they are never created again.
 - **Default mode:** new installs (no saved settings) start in `gateway` mode
   with `scg_gw_prefill()`; saved settings without `mode` stay `single`
   (issue #31).

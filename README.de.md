@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.17)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.18)
 
 [English](README.md) · Deutsch
 
@@ -431,8 +431,9 @@ gespielt wird.
   betroffenen Interfaces und Gateways; *Remove orphaned objects* streicht sie
   aus den Einstellungen und aktualisiert die generierten Objekte
   (Queue-Nummern und Tracker-IDs unveränderter Regeln bleiben). *Generate /
-  Update* entfernt sie ebenso. Für Interfaces, die es nicht mehr gibt, werden
-  nie Regeln erzeugt.
+  Update* entfernt sie ebenso. Für Interfaces oder Gateways, die es nicht mehr
+  gibt, werden nie Regeln erzeugt, auch nicht, wenn der Autorate-Dienst die
+  Gateway-Regeln nach einem Failover nachzieht.
 
 ## Grenzen
 

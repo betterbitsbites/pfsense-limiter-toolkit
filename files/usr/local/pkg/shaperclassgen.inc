@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.17');
+define('SCG_VERSION', '0.7.18');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -3652,6 +3652,10 @@ function scg_gw_follow_refresh($status = null) {
 	if (!$stored) {
 		return array();
 	}
+	/* nur Gateways und Interfaces, die es gerade gibt; geloeschte nie wieder anlegen (issue #35) */
+	$gws = scg_gateways();
+	$gone = array_diff_key($stored, $gws);
+	$stored = array_intersect_key($stored, $gws);
 	$plan = scg_build_plan($s, $status ?? scg_gw_status());
 	$changed = array();
 	foreach ($stored as $gw => $pair) {
@@ -3665,9 +3669,11 @@ function scg_gw_follow_refresh($status = null) {
 		$changed[$gw] = $np;
 	}
 	if (!$changed) {
+		if ($gone) {
+			scg_gw_follow_write($stored);
+		}
 		return array();
 	}
-	$gws = scg_gateways();
 	$rules = scg_cfg_get('filter/rule', array());
 	if (!is_array($rules)) {
 		$rules = array();
@@ -3722,6 +3728,11 @@ function scg_gw_follow_refresh($status = null) {
 	scg_gw_follow_write($stored);
 	/* Hinweis, kein Fehler (log_error schreibt auf pfSense 2.9 "ERROR" davor) */
 	syslog(LOG_NOTICE, 'ShaperClassGen: gateway rules follow the active group member (' . implode(', ', $what) . ')');
+	$o = scg_orphans($s);
+	if ($o['ifs'] || $o['gws']) {
+		syslog(LOG_NOTICE, 'ShaperClassGen: skipped settings of deleted ' . implode(', ', array_merge(array_keys($o['ifs']), $o['gws'])) .
+			' (orphaned, see Class Generator)');
+	}
 	return array_keys($changed);
 }
 

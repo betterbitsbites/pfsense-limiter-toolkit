@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.17) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.18) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -124,7 +124,8 @@ and application assignments are converted automatically and shown for review.
   gateways concerned; *Remove orphaned objects* drops them from the settings
   and updates the generated objects (queue numbers and tracker IDs of
   unchanged rules stay). *Generate / Update* removes them as well. Rules are
-  never built for interfaces that no longer exist.
+  never built for interfaces or gateways that no longer exist, also not when
+  the Autorate service updates gateway rules after a failover.
 
 ## Recognising games
 
