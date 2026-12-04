@@ -114,6 +114,7 @@ require_once("$W/scg.inc");
 $in = json_decode(getenv("GWPAGE"), true);
 $config["gateways"] = $in["gateways"];
 $GLOBALS["FAKE_GWSTATUS"] = $in["status"];
+if (isset($in["rules"])) { $config["filter"]["rule"] = $in["rules"]; }
 $s = scg_load_settings();
 $s["mode"] = $in["mode"];
 $s["gw"] = $in["gw"];
@@ -124,10 +125,13 @@ include "$W/firewall_shaper_classgen.php";
 $s = scg_load_settings();
 echo "\nSTORED " . json_encode(array("mode" => $s["mode"], "gw" => $s["gw"], "vlans" => $s["vlans"])) . "\n";
 ');
-function render($mode, $gw, $post = array()) {
+function render($mode, $gw, $post = array(), $rules = null) {
 	global $gwcfg, $drv, $W;
 	$in = array('gateways' => $gwcfg, 'status' => array('GW_WAN' => 'down', 'GW_LTE' => 'online', 'GW_VPN' => 'online'),
 		'mode' => $mode, 'gw' => $gw, 'post' => $post);
+	if ($rules !== null) {
+		$in['rules'] = $rules;
+	}
 	$cmd = 'cd ' . escapeshellarg($W) . ' && GWPAGE=' . escapeshellarg(json_encode($in)) . ' php ' . escapeshellarg($drv) . ' 2>&1';
 	return shell_exec($cmd);
 }
@@ -139,6 +143,12 @@ check(strpos($out, 'standby in GRP_FAILOVER (tier 1)') !== false && strpos($out,
 check(strpos($out, 'by gateway') !== false && strpos($out, '<select class="form-control" name="vl_down[lan]"') === false, 'interface table: no limiter columns');
 check(strpos($out, 'name="vl_tag[opt2]"') === false && strpos($out, 'name="vl_tag[lan]"') !== false, 'WAN member of a gateway group is not offered as interface');
 check(!preg_match('/PHP (Fatal|Warning|Notice)/', $out), 'gateway mode renders without PHP errors');
+check(strpos($out, 'Orphaned objects') === false, 'no orphan panel without orphaned objects');
+/* orphaned gateway rule of a deleted gateway (issue #35) */
+$orule = array('type' => 'match', 'interface' => 'wan', 'floating' => 'yes', 'descr' => SCG_RTAG3 . 'GW_OLD ILAN_qDefault', 'scg' => 'yes', 'scg_gw' => 'GW_OLD');
+$out = render('gateway', $good + array('GW_OLD' => array('down' => 'LimDown', 'up' => 'LimUp', 'cap' => false, 'follow' => '')), array(), array($orule));
+check(strpos($out, 'Orphaned objects') !== false && strpos($out, 'gateway GW_OLD') !== false && strpos($out, 'value="orphans"') !== false
+	&& !preg_match('/PHP (Fatal|Warning|Notice)/', $out), 'orphan panel names the deleted gateway, offers removal');
 $out = render('single', array());
 check(strpos($out, 'Limiters per gateway') === false && strpos($out, 'name="vl_down[lan]"') !== false && strpos($out, 'name="vl_tag[opt2]"') !== false, 'single mode: page as before');
 

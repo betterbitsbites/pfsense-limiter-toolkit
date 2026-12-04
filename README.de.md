@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.16)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.17)
 
 [English](README.md) · Deutsch
 
@@ -425,6 +425,14 @@ gespielt wird.
 - Optional (*Optionen > Latenz je Interface messen*): je Interface eine
   weitere Floating-Match-Regel am Ende des erzeugten Blocks, siehe
   [Latenz je Interface](#latenz-je-interface).
+- **Verwaiste Objekte:** Wird ein geshaptes Interface oder Gateway in der
+  pfSense gelöscht, bleiben seine generierten Regeln und Queues zurück. Der
+  Klassen-Generator zeigt dann ein Feld *Orphaned objects* mit den
+  betroffenen Interfaces und Gateways; *Remove orphaned objects* streicht sie
+  aus den Einstellungen und aktualisiert die generierten Objekte
+  (Queue-Nummern und Tracker-IDs unveränderter Regeln bleiben). *Generate /
+  Update* entfernt sie ebenso. Für Interfaces, die es nicht mehr gibt, werden
+  nie Regeln erzeugt.
 
 ## Grenzen
 

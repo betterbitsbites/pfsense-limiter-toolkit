@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.16');
+define('SCG_VERSION', '0.7.17');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -1401,6 +1401,11 @@ function scg_latprobe_channels() {
 function scg_build_plan($s, $status = null) {
 	$plan = array('queues' => array(), 'rules' => array(), 'perif' => array(), 'aliases' => array(), 'probes' => array(), 'notes' => array(),
 		'follow' => array());
+	/* geloeschte Interfaces nie wieder erzeugen, auch nicht beim Nachziehen (issue #35) */
+	$ifexist = scg_if_existing();
+	$s['vlans'] = array_values(array_filter((array)($s['vlans'] ?? array()), function ($v) use ($ifexist) {
+		return is_array($v) && isset($v['if'], $ifexist[$v['if']]);
+	}));
 	$sch = scg_scheme($s);
 	$gwmode = scg_gw_mode($s);
 	$pairs = $gwmode ? scg_gw_pairs($s) : array();
@@ -2062,6 +2067,205 @@ function scg_remove_all(&$msgs) {
 	filter_configure();
 	scg_ar_signal();
 	$msgs[] = scg_t('%d queues and %d rules removed.', count($oldnums), $nrules);
+	return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Verwaiste Objekte geloeschter Interfaces/Gateways (issue #35)       */
+/* ------------------------------------------------------------------ */
+
+/* Alle in pfSense konfigurierten Interfaces (Schluessel wan, lan, optN) */
+function scg_if_existing() {
+	return function_exists('get_configured_interface_with_descr') ? (array)get_configured_interface_with_descr() : array();
+}
+
+/* Alle Gateway-Namen, auch deaktivierte (deaktiviert ist nicht geloescht) */
+function scg_gw_existing() {
+	$out = array();
+	if (function_exists('return_gateways_array')) {
+		foreach ((array)@return_gateways_array(true, false, true) as $name => $g) {
+			$out[(string)(is_array($g) ? ($g['name'] ?? $name) : $name)] = true;
+		}
+	}
+	foreach ((array)scg_cfg_get('gateways/gateway_item', array()) as $g) {
+		if (is_array($g) && !empty($g['name'])) {
+			$out[(string)$g['name']] = true;
+		}
+	}
+	return $out;
+}
+
+/* Interface-Kuerzel (Tag) eines generierten Objekts aus Queue-/pf-Tag-Namen */
+function scg_obj_tag($name) {
+	if (preg_match('/^(?:[DU]\d*|SCG)_(.+)_(q[A-Za-z0-9]+)$/', (string)$name, $m)) {
+		return $m[1];
+	}
+	return null;
+}
+
+function scg_rule_tag($r) {
+	foreach (array('dnpipe', 'pdnpipe', 'tag', 'tagged') as $k) {
+		if (!empty($r[$k]) && ($t = scg_obj_tag($r[$k])) !== null) {
+			return $t;
+		}
+	}
+	return null;
+}
+
+/*
+ * Sucht generierte Regeln, Queues und Einstellungen, die zu geloeschten
+ * Interfaces oder Gateways gehoeren. Liefert array('ifs' => Interface =>
+ * Kuerzel, 'gws' => Gateway-Namen, 'rules' => Anzahl, 'queues' => Anzahl,
+ * 'settings' => Anzahl Eintraege). Nur Objekte geloeschter Dinge zaehlen.
+ */
+function scg_orphans($s, $rules = null, $pipes = null) {
+	$ifexist = scg_if_existing();
+	$gwexist = scg_gw_existing();
+	$res = array('ifs' => array(), 'gws' => array(), 'rules' => 0, 'queues' => 0, 'settings' => 0);
+	$livetags = array();
+	foreach ((array)($s['vlans'] ?? array()) as $v) {
+		if (!is_array($v) || !isset($v['if'])) {
+			continue;
+		}
+		if (isset($ifexist[$v['if']])) {
+			$livetags[(string)($v['tag'] ?? '')] = true;
+		} else {
+			$res['ifs'][$v['if']] = (string)($v['tag'] ?? '');
+			$res['settings']++;
+		}
+	}
+	$deadtags = array();
+	foreach ($res['ifs'] as $if => $tag) {
+		if ($tag !== '' && !isset($livetags[$tag])) {
+			$deadtags[$tag] = true;
+		}
+	}
+	/* Limiter, die nur geloeschte Gateways nutzten */
+	$liveplim = array();
+	$deadlim = array();
+	foreach ((array)($s['gw'] ?? array()) as $name => $c) {
+		if (!is_array($c)) {
+			continue;
+		}
+		$lims = array_filter(array((string)($c['down'] ?? ''), (string)($c['up'] ?? '')), 'strlen');
+		if (isset($gwexist[$name])) {
+			foreach ($lims as $l) {
+				$liveplim[$l] = true;
+			}
+		} else {
+			$res['gws'][] = (string)$name;
+			$res['settings']++;
+			foreach ($lims as $l) {
+				$deadlim[$l] = true;
+			}
+		}
+	}
+	foreach ((array)($s['vlans'] ?? array()) as $v) {
+		if (is_array($v) && isset($v['if'], $ifexist[$v['if']]) && !scg_gw_mode($s)) {
+			foreach (array('down', 'up') as $d) {
+				if (($v[$d] ?? '') !== '') {
+					$liveplim[$v[$d]] = true;
+				}
+			}
+		}
+	}
+	$deadlim = array_diff_key($deadlim, $liveplim);
+
+	$rules = $rules ?? scg_cfg_get('filter/rule', array());
+	foreach ((array)$rules as $r) {
+		if (is_array($r) && scg_rule_orphaned($r, $ifexist, $gwexist, $deadtags)) {
+			$res['rules']++;
+		}
+	}
+	$pipes = $pipes ?? scg_cfg_get('dnshaper/queue', array());
+	foreach ((array)$pipes as $p) {
+		if (!is_array($p) || !is_array($p['queue'] ?? null)) {
+			continue;
+		}
+		foreach ($p['queue'] as $q) {
+			if (scg_is_generated_queue($q) && scg_queue_orphaned($q, (string)($p['name'] ?? ''), $deadtags, $deadlim)) {
+				$res['queues']++;
+			}
+		}
+	}
+	$res['deadtags'] = array_keys($deadtags);
+	$res['deadlim'] = array_keys($deadlim);
+	return $res;
+}
+
+/* Generierte Regel eines geloeschten Interfaces/Gateways? (Teilweise betroffene zaehlen mit) */
+function scg_rule_orphaned($r, $ifexist, $gwexist, $deadtags) {
+	if (!scg_is_generated_rule($r)) {
+		return false;
+	}
+	foreach (explode(',', (string)($r['interface'] ?? '')) as $if) {
+		if ($if !== '' && !isset($ifexist[$if])) {
+			return true;
+		}
+	}
+	if (isset($r['destination']['network'])) {
+		$net = preg_replace('/ip$/', '', (string)$r['destination']['network']);
+		if (preg_match('/^(wan|lan|opt\d+)$/', $net) && !isset($ifexist[$net])) {
+			return true;
+		}
+	}
+	if (!empty($r['scg_gw'])) {
+		foreach (explode(',', (string)$r['scg_gw']) as $g) {
+			if ($g !== '' && $g !== SCG_GW_DEFAULT && !isset($gwexist[$g])) {
+				return true;
+			}
+		}
+	}
+	$t = scg_rule_tag($r);
+	return $t !== null && isset($deadtags[$t]);
+}
+
+function scg_queue_orphaned($q, $pipe, $deadtags, $deadlim) {
+	$t = scg_obj_tag($q['name'] ?? '');
+	return ($t !== null && isset($deadtags[$t])) || isset($deadlim[$pipe]);
+}
+
+/*
+ * Entfernt verwaiste Objekte: Einstellungen geloeschter Interfaces/Gateways
+ * werden gestrichen, danach wird mit den gespeicherten Einstellungen neu
+ * erzeugt. Queue-Nummern und Tracker-IDs unveraenderter Regeln bleiben, nur
+ * die verwaisten Objekte verschwinden (Paar-Nummern koennen nachruecken).
+ */
+function scg_remove_orphans(&$s, &$errors, &$msgs) {
+	$o = scg_orphans($s);
+	if ($o['rules'] + $o['queues'] + $o['settings'] == 0) {
+		$msgs[] = scg_t('No orphaned objects found.');
+		return true;
+	}
+	$vl = array();
+	foreach ((array)$s['vlans'] as $v) {
+		if (is_array($v) && isset($v['if']) && !isset($o['ifs'][$v['if']])) {
+			$vl[] = $v;
+		}
+	}
+	$s['vlans'] = $vl;
+	foreach ($o['gws'] as $g) {
+		unset($s['gw'][$g]);
+	}
+	/* Folger einer geloeschten Gruppe oder eines geloeschten Gateways: ungeshapt */
+	$groups = scg_gateway_groups();
+	$gwexist = scg_gw_existing();
+	foreach ((array)($s['gw'] ?? array()) as $name => $c) {
+		$f = is_array($c) ? (string)($c['follow'] ?? '') : '';
+		if ($f !== '' && $f !== SCG_GW_DEFAULT && !isset($groups[$f]) && !isset($gwexist[$f])) {
+			$s['gw'][$name] = array('down' => '', 'up' => '', 'cap' => false, 'follow' => '');
+		}
+	}
+	$plan = scg_build_plan($s);
+	if (empty($plan['queues'])) {
+		/* nichts mehr zu erzeugen: alles Generierte entfernen */
+		scg_store_settings($s);
+		return scg_remove_all($msgs);
+	}
+	if (!scg_apply($s, $errors, $msgs)) {
+		return false;
+	}
+	$msgs[] = scg_t('Orphaned objects removed: %d rules, %d queues, %d settings entries.', $o['rules'], $o['queues'], $o['settings']);
 	return true;
 }
 

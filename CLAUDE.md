@@ -203,6 +203,14 @@ History of changes: `CHANGELOG.md`.
   of templates are restored in `scg_load_settings()`; template ASNs feed
   `scg_gamenet_asns()`. Import/remove/export run in the Class Generator page
   (own form, `?tplexport=<id>|all`). Example files in `templates/`.
+- **Orphaned objects (issue #35):** `scg_orphans($s)` finds generated rules
+  (interface/`scg_gw`/inbound network missing, or tag of a deleted interface),
+  generated queues (tag of a deleted interface, or limiter used only by
+  deleted gateways) and settings entries of interfaces/gateways that no longer
+  exist (`scg_if_existing()`, `scg_gw_existing()` incl. disabled gateways).
+  `scg_remove_orphans()` drops the settings entries and runs `scg_apply()`
+  (or `scg_remove_all()` if nothing is left). `scg_build_plan()` filters
+  `vlans` to existing interfaces first.
 - **Default mode:** new installs (no saved settings) start in `gateway` mode
   with `scg_gw_prefill()`; saved settings without `mode` stay `single`
   (issue #31).

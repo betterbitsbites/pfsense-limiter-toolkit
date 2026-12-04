@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.17
+- **Orphaned objects** (issue #35): generated rules, queues and settings
+  entries of interfaces or gateways deleted in pfSense are detected. The
+  Class Generator shows a panel *Orphaned objects* (names and counts) with
+  *Remove orphaned objects*: drops the settings entries and updates the
+  generated objects with the saved settings; queue numbers and tracker IDs
+  of unchanged rules stay. The plan never builds rules for interfaces that no
+  longer exist (also not when gateway rules follow a group).
+
 ## 0.7.16
 - **New gateways start not shaped** (issue #34). Gateways missing from the
   settings (e.g. a newly added VPN tunnel) no longer get the recommended

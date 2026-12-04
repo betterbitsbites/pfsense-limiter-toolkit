@@ -79,6 +79,15 @@ if (isset($_GET['tplexport'])) {
 	$input_errors[] = scg_t('Template not found.');
 }
 
+if ($_POST && ($_POST['act'] ?? '') === 'orphans') {
+	/* Verwaiste Objekte geloeschter Interfaces/Gateways entfernen (issue #35) */
+	scg_remove_orphans($s, $input_errors, $msgs);
+	$s = scg_load_settings();
+	$pipes = scg_pipes();
+	$vrows = array_intersect_key($vrows, $ifaces);
+	$_POST = array();
+}
+
 if ($_POST && in_array($_POST['act'] ?? '', array('tplimport', 'tplremove'), true)) {
 	/* Vorlagen importieren / entfernen: eigenes Formular, uebrige Einstellungen bleiben */
 	if ($_POST['act'] === 'tplremove') {
@@ -362,6 +371,29 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 	return $o . '</select>';
 }
 ?>
+
+<?php $orph = scg_orphans($s); if ($orph['rules'] + $orph['queues'] > 0):
+	$what = array();
+	foreach ($orph['ifs'] as $oif => $otag) {
+		$what[] = scg_t('interface %s', $otag !== '' ? $otag : $oif);
+	}
+	foreach ($orph['gws'] as $ogw) {
+		$what[] = scg_t('gateway %s', $ogw);
+	}
+?>
+<div class="panel panel-warning">
+	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('Orphaned objects')?></h2></div>
+	<div class="panel-body">
+		<p><?=h(scg_t('%d generated rules and %d queues belong to interfaces or gateways that no longer exist in pfSense:', $orph['rules'], $orph['queues']))?>
+		<b><?=h(implode(', ', $what))?></b>.</p>
+		<p class="help-block"><?=scg_t('Removing them drops these entries from the settings and updates the generated objects with the saved settings. Queue numbers and the tracker IDs of unchanged rules stay.')?></p>
+		<form method="post" action="firewall_shaper_classgen.php">
+			<input type="hidden" name="act" value="orphans">
+			<button type="submit" class="btn btn-sm btn-warning" onclick="return confirm(<?=h(json_encode(scg_t('Remove the orphaned rules and queues?')))?>)"><i class="fa-solid fa-broom"></i> <?=scg_t('Remove orphaned objects')?></button>
+		</form>
+	</div>
+</div>
+<?php endif; ?>
 
 <?php if ($preview !== null): ?>
 <div class="panel panel-info">
