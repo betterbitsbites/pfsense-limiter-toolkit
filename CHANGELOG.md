@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.14
+- **Far fewer generated rules** (issue #32). On a setup with 10 interfaces
+  and 6 gateways, 770 floating rules were generated; every filter reload has
+  to load them all.
+  - Interface rules: the ports of a class are collected in port aliases
+    (`SCG_P_<class>_TCP/_UDP/_TU`, `_SRC` for source ports, `SCG_P_NOQUIC` =
+    UDP except 443), one rule per class and protocol instead of one per
+    app, protocol and port range (about 35 → 12–16 rules per interface with
+    all games enabled). Device and AS-network rules need one rule instead
+    of two.
+  - *Queues per gateway*: gateways that use the same limiter pair (a WAN and
+    the VPN tunnels following it) share one rule on all their interfaces
+    for gateway, inbound and latency-probe rules. When a tunnel switches
+    pair, the follow refresh rewrites the gateway rules.
+  - Generated aliases (`SCG_LOCALNETS`, game networks, game servers, port
+    aliases) say *do not delete, used by ShaperClassGen rules* in their
+    description.
+  - The interface rules get new tracker IDs once (rule switches set up per
+    app, e.g. in Home Assistant, have to be set up again).
+
 ## 0.7.13
 - *Queues per gateway* is no longer marked *test* and is the default for new
   installs (issue #31); the default gateway and VPN gateways are preset

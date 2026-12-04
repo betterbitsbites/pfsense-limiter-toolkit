@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.13)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.14)
 
 [English](README.md) · Deutsch
 
@@ -370,7 +370,12 @@ nicht. Das Paket bietet deshalb vier Wege, die sich kombinieren lassen:
   3. Strafbox bzw. Bulk-Geräte (falls gesetzt) ganz zuletzt
   In-Pipe = Upload-Queue, Out-Pipe = Download-Queue. Die Beschreibung zeigt
   die Pipes, z. B. `SCG Pipe U/D_ILAN_qGames Steam` = In `U_ILAN_qGames`,
-  Out `D_ILAN_qGames`.
+  Out `D_ILAN_qGames`. Die Ports einer Klasse stehen in Port-Aliasen
+  (`SCG_P_<Klasse>_TCP`, `_UDP`, `_TU` für beide, `_SRC` für Quellports;
+  `SCG_P_NOQUIC` = UDP außer 443), so braucht jedes Interface nur eine Regel je
+  Klasse und Protokoll. Erzeugte Aliase tragen in der Beschreibung *do not
+  delete, used by ShaperClassGen rules*; sie werden bei jedem *Generate /
+  Update* neu geschrieben.
 - Alias `SCG_LOCALNETS` (RFC1918, ULA, Link-Local, Multicast): dieser Verkehr
   wird nie geshapt, Inter-VLAN bleibt also frei.
 - *Optionen > Verbindungen aus dem Internet shapen (Port-Weiterleitungen)*
@@ -380,8 +385,11 @@ nicht. Das Paket bietet deshalb vier Wege, die sich kombinieren lassen:
   Port-Weiterleitung läuft an den Interface-Regeln vorbei (sie kommt am WAN
   an); die Weiterleitung wirkt vor dem Filter, die Regel sieht also schon den
   Host innen. Verbindungen von innen treffen am WAN nur ihren bestehenden
-  State, nie diese Regel. Im Modus *Queues per gateway* je Gateway und
-  Interface eine Regel mit den Queues dieses Gateways (`D<n>_/U<n>_`).
+  State, nie diese Regel. Im Modus *Queues per gateway* je Limiter-Paar und
+  Interface eine Regel mit den Queues dieses Paares (`D<n>_/U<n>_`). Gateways
+  mit demselben Paar (z. B. ein WAN und die VPN-Tunnel darüber) teilen sich
+  eine Regel auf all ihren Interfaces; das gilt für Gateway-, Inbound- und
+  Probe-Regeln.
 - Optional (*Optionen > Latenz je Interface messen*): je Interface eine
   weitere Floating-Match-Regel am Ende des erzeugten Blocks, siehe
   [Latenz je Interface](#latenz-je-interface).

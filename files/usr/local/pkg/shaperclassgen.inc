@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.13');
+define('SCG_VERSION', '0.7.14');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -829,6 +829,92 @@ function scg_short_label($l) {
 	return trim(preg_replace('/\s*\(.*\)\s*/', ' ', $l));
 }
 
+/* Hinweis in der Beschreibung generierter Aliase (Issue #32) */
+define('SCG_ALIAS_HINT', 'do not delete, used by ShaperClassGen rules');
+define('SCG_NOQUIC', 'SCG_P_NOQUIC');  /* Port-Alias: UDP ohne 443 */
+
+/*
+ * Port-Eintraege einer Klasse zu Port-Aliasen zusammenfassen (Issue #32):
+ * statt einer Regel je Anwendung, Protokoll und Portbereich eine Regel je
+ * Klasse, Protokoll und Seite (Ziel/Quelle). TCP und UDP mit gleicher
+ * Portliste = eine Regel "tcp/udp". Ein einzelner Port braucht keinen Alias.
+ * Liefert array('specs' => Klasse => Liste array(d, p, port, side),
+ *               'aliases' => Name => array('type' => 'port', 'address', 'detail', 'descr')).
+ */
+function scg_port_alias_specs($s, $entries) {
+	$out = array('specs' => array(), 'aliases' => array());
+	foreach ($entries as $cls => $list) {
+		$out['specs'][$cls] = array();
+		$sets = array();  /* side => proto => port => labels */
+		foreach ($list as $e) {
+			if ($e['p'] == 'icmp' || $e['port'] === '' || !in_array($e['p'], array('tcp', 'udp', 'tcp/udp'), true)) {
+				continue;
+			}
+			$side = $e['side'] ?? 'dst';
+			$protos = $e['p'] == 'tcp/udp' ? array('tcp', 'udp') : array($e['p']);
+			$sides = array();
+			if ($side != 'src') {
+				$sides[] = 'dst';
+			}
+			if ($side != 'dst' || !empty($s['srcports'])) {
+				$sides[] = 'src';
+			}
+			foreach ($sides as $sd) {
+				foreach ($protos as $pr) {
+					foreach (explode('/', $e['d']) as $lbl) {
+						$sets[$sd][$pr][$e['port']][$lbl] = true;
+					}
+				}
+			}
+		}
+		foreach (array('dst', 'src') as $sd) {
+			if (empty($sets[$sd])) {
+				continue;
+			}
+			$tcp = $sets[$sd]['tcp'] ?? array();
+			$udp = $sets[$sd]['udp'] ?? array();
+			ksort($tcp, SORT_NATURAL);
+			ksort($udp, SORT_NATURAL);
+			if (array_map('strval', array_keys($tcp)) === array_map('strval', array_keys($udp))) {
+				/* gleiche Ports: eine Regel tcp/udp (Schluessel sind teils Zahlen, daher kein array_merge) */
+				foreach ($udp as $pt => $pl) {
+					$tcp[$pt] += $pl;
+				}
+				$groups = array('tcp/udp' => $tcp);
+			} else {
+				$groups = array('tcp' => $tcp, 'udp' => $udp);
+			}
+			foreach ($groups as $pr => $ports) {
+				if (!$ports) {
+					continue;
+				}
+				$labels = array();
+				foreach ($ports as $pl) {
+					foreach (array_keys($pl) as $l) {
+						$labels[$l] = true;
+					}
+				}
+				$d = implode('/', array_keys($labels));
+				$port = (string)array_keys($ports)[0];
+				if (count($ports) > 1) {
+					$an = 'SCG_P_' . $cls . '_' . ($pr == 'tcp/udp' ? 'TU' : strtoupper($pr)) . ($sd == 'src' ? '_SRC' : '');
+					$det = array();
+					foreach ($ports as $pl) {
+						$det[] = substr(implode('/', array_keys($pl)), 0, 60);
+					}
+					$out['aliases'][$an] = array('type' => 'port',
+						'address' => implode(' ', array_map(function ($x) { return str_replace('-', ':', $x); }, array_map('strval', array_keys($ports)))),
+						'detail' => implode('||', $det),
+						'descr' => SCG_QTAG . " Ports {$cls} " . strtoupper($pr) . ($sd == 'src' ? ' source' : '') . ' - ' . SCG_ALIAS_HINT);
+					$port = $an;
+				}
+				$out['specs'][$cls][] = array('d' => $d . ($sd == 'src' ? ' src' : ''), 'p' => $pr, 'port' => $port, 'side' => $sd);
+			}
+		}
+	}
+	return $out;
+}
+
 function scg_qname($dir, $tag, $cls) {
 	return ($dir == 'down' ? 'D_' : 'U_') . $tag . '_' . $cls;
 }
@@ -1014,15 +1100,18 @@ function scg_latprobe_channels() {
 			continue;
 		}
 		/* Modus "gateway": dieselbe Probe (DSCP) auf jedem Gateway-Interface, ein Kanal je DSCP */
-		$gw = (string)($r['scg_gw'] ?? '');
+		/* mehrere Gateways je Regel (Issue #32): kommagetrennt */
+		$gwl = array_values(array_filter(explode(',', (string)($r['scg_gw'] ?? '')), 'strlen'));
 		if (isset($seen[$tos])) {
-			if ($gw !== '' && !in_array($gw, $out[$seen[$tos]]['gws'], true)) {
-				$out[$seen[$tos]]['gws'][] = $gw;
+			foreach ($gwl as $gw) {
+				if (!in_array($gw, $out[$seen[$tos]]['gws'], true)) {
+					$out[$seen[$tos]]['gws'][] = $gw;
+				}
 			}
 			continue;
 		}
 		$seen[$tos] = count($out);
-		$out[] = array('tag' => $m[1], 'if' => $ifs[$m[1]] ?? '', 'tos' => $tos, 'class' => $m[2], 'gw' => '', 'gws' => $gw !== '' ? array($gw) : array());
+		$out[] = array('tag' => $m[1], 'if' => $ifs[$m[1]] ?? '', 'tos' => $tos, 'class' => $m[2], 'gw' => '', 'gws' => $gwl);
 	}
 	/* 'gw': Standard-Gateway unter den Gateways mit Probe-Regel, sonst das erste; 'gws': alle */
 	$def = null;
@@ -1058,15 +1147,17 @@ function scg_build_plan($s, $status = null) {
 	foreach ($asns as $n => $lbl) {
 		$lbl = ($lbl === "AS{$n}") ? '' : $lbl;
 		$asns[$n] = $lbl;
-		$plan['aliases'][scg_gamenet_alias($n)] = array('url' => sprintf($s['asn_url'], $n), 'descr' => trim(SCG_QTAG . " Game network AS{$n} {$lbl}"));
+		$plan['aliases'][scg_gamenet_alias($n)] = array('url' => sprintf($s['asn_url'], $n), 'descr' => trim(SCG_QTAG . " Game network AS{$n} {$lbl}") . ' - ' . SCG_ALIAS_HINT);
 	}
 	list($gsdst, $gsentries) = scg_gameservers($s);
 	if ($gsentries) {
-		$plan['aliases']['SCG_GAMESERVERS'] = array('address' => implode(' ', $gsentries), 'descr' => SCG_QTAG . ' Game servers');
+		$plan['aliases']['SCG_GAMESERVERS'] = array('address' => implode(' ', $gsentries), 'descr' => SCG_QTAG . ' Game servers - ' . SCG_ALIAS_HINT);
 	}
-	/* UDP ohne Port 443 (QUIC-Downloads): zwei Bereiche */
-	$udpnoquic = array('1-442', '444-65535');
+	/* UDP ohne Port 443 (QUIC-Downloads): ein Port-Alias mit zwei Bereichen */
 	$entries = scg_collect_entries($s);
+	$pa = scg_port_alias_specs($s, $entries);
+	$plan['aliases'] += $pa['aliases'];
+	$noquic = false;
 	$ecn = !empty($s['ecn']) ? 'on' : '';
 	foreach ($s['vlans'] as $v) {
 		if (empty($v['enable'])) {
@@ -1103,9 +1194,8 @@ function scg_build_plan($s, $status = null) {
 				$dl = ($sch == 'simple') ? 'Devices' : 'VoIP device';
 				if (!empty($s['devudp'])) {
 					/* Nur UDP ohne QUIC: Spiel-/Sprachverkehr ja, Downloads und Updates nein */
-					foreach ($udpnoquic as $pr) {
-						$rules[] = scg_make_rule($v, $cls, $s, $dl . ' UDP', 'udp', 'inet46', $pr, 'dst', $s['voip']['address']);
-					}
+					$rules[] = scg_make_rule($v, $cls, $s, $dl . ' UDP', 'udp', 'inet46', SCG_NOQUIC, 'dst', $s['voip']['address']);
+					$noquic = true;
 				} else {
 					$rules[] = scg_make_rule($v, $cls, $s, $dl, null, 'inet46', '', 'dst', $s['voip']['address']);
 				}
@@ -1114,15 +1204,14 @@ function scg_build_plan($s, $status = null) {
 				if ($e['p'] == 'icmp') {
 					$rules[] = scg_make_rule($v, $cls, $s, $e['d'], 'icmp', 'inet');
 					$rules[] = scg_make_rule($v, $cls, $s, $e['d'] . '6', 'icmp', 'inet6');
-					continue;
+				} elseif ($e['port'] === '') {
+					/* Protokoll ohne Port (z. B. GRE, ESP oder TCP gesamt) */
+					$rules[] = scg_make_rule($v, $cls, $s, $e['d'], $e['p'], 'inet46', '', 'dst');
 				}
-				$side = $e['side'] ?? 'dst';
-				if ($side != 'src') {
-					$rules[] = scg_make_rule($v, $cls, $s, $e['d'], $e['p'], 'inet46', $e['port'], 'dst');
-				}
-				if ($e['port'] !== '' && ($side != 'dst' || !empty($s['srcports']))) {
-					$rules[] = scg_make_rule($v, $cls, $s, $e['d'] . ' src', $e['p'], 'inet46', $e['port'], 'src');
-				}
+			}
+			/* Ports der Klasse: je Protokoll und Seite eine Regel (Port-Alias, Issue #32) */
+			foreach ($pa['specs'][$cls] ?? array() as $e) {
+				$rules[] = scg_make_rule($v, $cls, $s, $e['d'], $e['p'], 'inet46', $e['port'], $e['side']);
 			}
 			/* Netze der Spieleanbieter: UDP ohne QUIC */
 			if ($cls == scg_role_class($sch, 'games')) {
@@ -1131,9 +1220,8 @@ function scg_build_plan($s, $status = null) {
 					$rules[] = scg_make_rule($v, $cls, $s, 'Game servers', null, 'inet46', '', 'dst', null, $gsdst);
 				}
 				foreach ($asns as $n => $lbl) {
-					foreach ($udpnoquic as $pr) {
-						$rules[] = scg_make_rule($v, $cls, $s, trim("AS{$n} {$lbl}"), 'udp', 'inet46', $pr, 'dst', null, scg_gamenet_alias($n));
-					}
+					$rules[] = scg_make_rule($v, $cls, $s, trim("AS{$n} {$lbl}"), 'udp', 'inet46', SCG_NOQUIC, 'dst', null, scg_gamenet_alias($n));
+					$noquic = true;
 				}
 			}
 		}
@@ -1143,6 +1231,10 @@ function scg_build_plan($s, $status = null) {
 		}
 		$plan['perif'][$v['if']] = count($rules);
 		$plan['rules'] = array_merge($plan['rules'], $rules);
+	}
+	if ($noquic) {
+		$plan['aliases'][SCG_NOQUIC] = array('type' => 'port', 'address' => '1:442 444:65535', 'detail' => 'UDP below QUIC||UDP above QUIC',
+			'descr' => SCG_QTAG . ' UDP ports except 443 (QUIC) - ' . SCG_ALIAS_HINT);
 	}
 	if ($gwmode) {
 		scg_gw_plan($s, $plan, $status);
@@ -1561,7 +1653,7 @@ function scg_apply($s, &$errors, &$msgs) {
 		'name' => $s['aliasname'],
 		'type' => 'network',
 		'address' => implode(' ', $nets),
-		'descr' => SCG_QTAG . ' Local networks (not shaped)',
+		'descr' => SCG_QTAG . ' Local networks (not shaped) - ' . SCG_ALIAS_HINT,
 		'detail' => implode('||', array_fill(0, count($nets), 'lokal')),
 	);
 	$found = false;
@@ -1576,13 +1668,15 @@ function scg_apply($s, &$errors, &$msgs) {
 	}
 	/* Spieleanbieter-Netze als URL Table (IPs), taeglich aktualisiert; nicht mehr benoetigte eigene entfernen */
 	foreach ($aliases as $i => $al) {
-		if (is_array($al) && (strpos($al['name'] ?? '', 'SCG_AS') === 0 || ($al['name'] ?? '') === 'SCG_GAMESERVERS') &&
+		if (is_array($al) && (strpos($al['name'] ?? '', 'SCG_AS') === 0 || strpos($al['name'] ?? '', 'SCG_P_') === 0 || ($al['name'] ?? '') === 'SCG_GAMESERVERS') &&
 		    strpos($al['descr'] ?? '', SCG_QTAG) === 0 && !isset($plan['aliases'][$al['name']])) {
 			unset($aliases[$i]);
 		}
 	}
 	foreach ($plan['aliases'] as $an => $ad) {
-		if (isset($ad['address'])) {
+		if (($ad['type'] ?? '') === 'port') {
+			$entry = array('name' => $an, 'type' => 'port', 'address' => $ad['address'], 'descr' => $ad['descr'], 'detail' => $ad['detail']);
+		} elseif (isset($ad['address'])) {
 			$n = count(explode(' ', $ad['address']));
 			$entry = array('name' => $an, 'type' => 'network', 'address' => $ad['address'], 'descr' => $ad['descr'],
 				'detail' => implode('||', array_fill(0, $n, 'game server')));
@@ -1681,6 +1775,9 @@ function scg_remove_all(&$msgs) {
 		foreach (array('source', 'destination') as $k) {
 			if (isset($r[$k]['address'])) {
 				$refs[$r[$k]['address']] = true;
+			}
+			if (isset($r[$k]['port'])) {
+				$refs[$r[$k]['port']] = true;
 			}
 		}
 	}
@@ -2784,8 +2881,36 @@ function scg_gw_rule($g, $n, $tag, $cls) {
 		'dnpipe' => scg_qname_gw('up', $n, $tag, $cls),
 		'pdnpipe' => scg_qname_gw('down', $n, $tag, $cls),
 		'scg' => 'yes',
-		'scg_gw' => $g['name'],
+		'scg_gw' => $g['owner'] ?? $g['name'],
 	);
+}
+
+/*
+ * Gateway-Saetze (Issue #32): Ziele (Gateway => Paar) mit gleichem Paar und
+ * gleicher IP-Version zusammen. Liefert Liste array('n', 'if' => Interfaces
+ * kommagetrennt, 'name' => Anzeigename, 'owner' => Gateways kommagetrennt,
+ * 'ipproto'). Reihenfolge wie in scg_gateways().
+ */
+function scg_gw_rule_sets($targets, $gws) {
+	$sets = array();
+	foreach ($targets as $name => $n) {
+		$ip = (($gws[$name]['ipproto'] ?? 'inet') === 'inet6') ? 'inet6' : 'inet';
+		$k = $n . '|' . $ip;
+		if (!isset($sets[$k])) {
+			$sets[$k] = array('n' => $n, 'ipproto' => $ip, 'names' => array(), 'ifs' => array());
+		}
+		$sets[$k]['names'][] = $name;
+		if (!in_array($gws[$name]['if'], $sets[$k]['ifs'], true)) {
+			$sets[$k]['ifs'][] = $gws[$name]['if'];
+		}
+	}
+	$out = array();
+	foreach ($sets as $st) {
+		$cnt = count($st['names']);
+		$out[] = array('n' => $st['n'], 'ipproto' => $st['ipproto'], 'if' => implode(',', $st['ifs']),
+			'name' => $st['names'][0] . ($cnt > 1 ? '+' . ($cnt - 1) : ''), 'owner' => implode(',', $st['names']));
+	}
+	return $out;
 }
 
 /* Latenz-Probe im Modus "gateway": eine Regel je Gateway-Interface und Interface-Kanal */
@@ -2794,7 +2919,7 @@ function scg_gw_probe_rule($v, $g, $n, $tos, $cls) {
 	$r['descr'] = scg_rule_descr($v['tag'], $cls, 'Latency probe ' . $g['name']);
 	$r['dnpipe'] = scg_qname_gw('up', $n, $v['tag'], $cls);
 	$r['pdnpipe'] = scg_qname_gw('down', $n, $v['tag'], $cls);
-	$r['scg_gw'] = $g['name'];
+	$r['scg_gw'] = $g['owner'] ?? $g['name'];
 	return $r;
 }
 
@@ -2834,20 +2959,25 @@ function scg_gw_plan($s, &$plan, $status = null) {
 		}
 		$targets[$name] = $n;
 	}
-	foreach ($targets as $name => $n) {
+	/*
+	 * Gateways mit demselben Paar (und derselben IP-Version) teilen sich die
+	 * Regeln: eine Regel auf allen ihren Interfaces (Issue #32). 'scg_gw' =
+	 * alle Gateways, kommagetrennt.
+	 */
+	$sets = scg_gw_rule_sets($targets, $gws);
+	foreach ($sets as $g) {
 		foreach ($vlans as $v) {
 			foreach ($classes as $cls) {
-				$plan['rules'][] = scg_gw_rule($gws[$name], $n, $v['tag'], $cls);
+				$plan['rules'][] = scg_gw_rule($g, $g['n'], $v['tag'], $cls);
 			}
 		}
 	}
-	/* Verbindungen aus dem Internet (Issue #19): je Gateway in dessen Queues */
+	/* Verbindungen aus dem Internet (Issue #19): je Gateway-Satz in dessen Queues */
 	if (!empty($s['inbound'])) {
-		foreach ($targets as $name => $n) {
-			$ip = (($gws[$name]['ipproto'] ?? 'inet') === 'inet6') ? 'inet6' : 'inet';
+		foreach ($sets as $g) {
 			foreach ($vlans as $v) {
-				$plan['rules'][] = scg_inbound_rule($v, $gws[$name]['if'], scg_qname_gw('down', $n, $v['tag'], 'qDefault'),
-					scg_qname_gw('up', $n, $v['tag'], 'qDefault'), 'qDefault', $ip, $name);
+				$plan['rules'][] = scg_inbound_rule($v, $g['if'], scg_qname_gw('down', $g['n'], $v['tag'], 'qDefault'),
+					scg_qname_gw('up', $g['n'], $v['tag'], 'qDefault'), 'qDefault', $g['ipproto'], $g['owner']);
 			}
 		}
 	}
@@ -2855,9 +2985,9 @@ function scg_gw_plan($s, &$plan, $status = null) {
 		return;
 	}
 	$pgws = array();
-	foreach ($targets as $name => $n) {
-		if (($gws[$name]['ipproto'] ?? 'inet') !== 'inet6') {
-			$pgws[$name] = $n;
+	foreach ($sets as $g) {
+		if ($g['ipproto'] !== 'inet6') {
+			$pgws[] = $g;
 		}
 	}
 	if (!$pgws) {
@@ -2874,10 +3004,10 @@ function scg_gw_plan($s, &$plan, $status = null) {
 		}
 		$plan['probes'][$v['tag']] = $pool[$k++];
 	}
-	foreach ($pgws as $name => $n) {
+	foreach ($pgws as $g) {
 		foreach ($vlans as $v) {
 			if (isset($plan['probes'][$v['tag']])) {
-				$plan['rules'][] = scg_gw_probe_rule($v, $gws[$name], $n, $plan['probes'][$v['tag']], $lcls);
+				$plan['rules'][] = scg_gw_probe_rule($v, $g, $g['n'], $plan['probes'][$v['tag']], $lcls);
 			}
 		}
 	}
@@ -3102,7 +3232,8 @@ function scg_gw_follow_refresh($status = null) {
 	$old = array();
 	$pos = null;
 	foreach ($rules as $r) {
-		if (is_array($r) && scg_is_generated_rule($r) && isset($changed[(string)scg_gw_rule_owner($r, $gws)])) {
+		/* alle Gateway-Regeln neu: Saetze mit mehreren Gateways (Issue #32) koennen sich aufteilen */
+		if (is_array($r) && scg_is_generated_rule($r) && (!empty($r['scg_gw']) || isset($changed[(string)scg_gw_rule_owner($r, $gws)]))) {
 			$old[] = $r;
 			if ($pos === null) {
 				$pos = count($keep);
@@ -3118,8 +3249,8 @@ function scg_gw_follow_refresh($status = null) {
 			$pos++;
 		}
 	}
-	$add = array_values(array_filter($plan['rules'], function($r) use ($changed) {
-		return isset($r['scg_gw']) && isset($changed[$r['scg_gw']]);
+	$add = array_values(array_filter($plan['rules'], function($r) {
+		return !empty($r['scg_gw']);
 	}));
 	$new = scg_assign_trackers($add, $keep, scg_generated_rule_trackers($old));
 	array_splice($keep, $pos, 0, $new);

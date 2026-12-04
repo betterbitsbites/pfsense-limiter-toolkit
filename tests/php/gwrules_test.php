@@ -17,7 +17,7 @@ $GLOBALS['FAKE_GWSTATUS'] = array('GW_WAN' => 'online', 'GW_LTE' => 'online', 'G
 
 function gw_rules($rules, $gw = null) {
 	return array_values(array_filter($rules, function($r) use ($gw) {
-		return strpos($r['descr'] ?? '', SCG_RTAG3) === 0 && ($gw === null || ($r['scg_gw'] ?? '') === $gw);
+		return strpos($r['descr'] ?? '', SCG_RTAG3) === 0 && ($gw === null || in_array($gw, explode(',', (string)($r['scg_gw'] ?? '')), true));
 	}));
 }
 function if_rules($rules) {
@@ -79,17 +79,17 @@ foreach ($ib as $r) {
 check($ok, 'inbound rules: in on the gateway, destination = interface network, D<n>/U<n> qDefault (' . count($ib) . ' rules)');
 check($ir[0]['tag'] === 'SCG_LAN_qDefault' && $ir[0]['interface'] === 'lan', 'catch-all of LAN tags SCG_LAN_qDefault');
 $gr = gw_rules($p['rules']);
-check(count($gr) == 3 * 2 * 4, 'gateway rules: 3 gateways x 2 interfaces x 4 classes (' . count($gr) . ')');
+check(count($gr) == 2 * 2 * 4, 'gateway rules: 2 gateway sets (WAN+VPN share pair 1, issue #32) x 2 interfaces x 4 classes (' . count($gr) . ')');
 $w = gw_rules($p['rules'], 'GW_WAN');
 $r = $w[0];
-check($r['type'] === 'match' && $r['direction'] === 'out' && $r['interface'] === 'wan' && $r['floating'] === 'yes' && $r['ipprotocol'] === 'inet' &&
+check($r['type'] === 'match' && $r['direction'] === 'out' && $r['interface'] === 'wan,opt5' && $r['floating'] === 'yes' && $r['ipprotocol'] === 'inet' &&
 	$r['tagged'] === 'SCG_LAN_qRealtime' && $r['dnpipe'] === 'U1_LAN_qRealtime' && $r['pdnpipe'] === 'D1_LAN_qRealtime',
-	'gateway rule: match out on the gateway interface, tagged -> U1/D1 (' . json_encode(array($r['interface'], $r['tagged'], $r['dnpipe'], $r['pdnpipe'])) . ')');
-check($r['descr'] === 'SCG Gate GW_WAN LAN_qRealtime' && scg_is_generated_rule(array('descr' => $r['descr'])), 'gateway rule description is a marker: ' . $r['descr']);
+	'gateway rule: match out on the interfaces of the set, tagged -> U1/D1 (' . json_encode(array($r['interface'], $r['tagged'], $r['dnpipe'], $r['pdnpipe'])) . ')');
+check($r['descr'] === 'SCG Gate GW_WAN+1 LAN_qRealtime' && $r['scg_gw'] === 'GW_WAN,GW_VPN' && scg_is_generated_rule(array('descr' => $r['descr'])), 'gateway rule description is a marker: ' . $r['descr']);
 $l = gw_rules($p['rules'], 'GW_LTE');
 check($l[0]['interface'] === 'opt3' && $l[0]['dnpipe'] === 'U2_LAN_qRealtime' && $l[0]['pdnpipe'] === 'D2_LAN_qRealtime', 'backup gateway uses pair 2');
 $v = gw_rules($p['rules'], 'GW_VPN');
-check(count($v) == 8 && $v[0]['interface'] === 'opt5' && $v[0]['dnpipe'] === 'U1_LAN_qRealtime' && $p['follow'] === array('GW_VPN' => 1), 'VPN follows the active member (pair 1)');
+check(count($v) == 8 && $v[0]['interface'] === 'wan,opt5' && $v[0]['dnpipe'] === 'U1_LAN_qRealtime' && $p['follow'] === array('GW_VPN' => 1), 'VPN follows the active member (pair 1)');
 $d = scg_gw_rule_descr('GW_A_VERY_LONG_GATEWAY_NAME_FOR_TESTS', 'ABCDEFGHIJ', 'qInteractive');
 check(strlen($d) <= SCG_DESCR_MAX && strpos($d, 'SCG Gate GW_A_VERY') === 0 && substr($d, -24) === ' ABCDEFGHIJ_qInteractive', 'long gateway names are shortened: ' . $d);
 $ok = true;
@@ -110,16 +110,18 @@ check(count(scg_build_plan($nolim)['queues']) == 32 / 2 && !gw_rules(scg_build_p
 $s['latprobe'] = true;
 $p = scg_build_plan($s);
 $pr = probe_rules($p['rules']);
-check(count($pr) == 3 * 2, 'one probe rule per gateway interface and shaped interface (' . count($pr) . ')');
+check(count($pr) == 2 * 2, 'one probe rule per gateway set and shaped interface (' . count($pr) . ')');
 $by = array();
 foreach ($pr as $x) {
-	$by[$x['scg_gw'] . '/' . substr($x['dnpipe'], 3)] = $x;
+	foreach (explode(',', $x['scg_gw']) as $o) {
+		$by[$o . '/' . substr($x['dnpipe'], 3)] = $x;
+	}
 }
-check(($by['GW_WAN/LAN_qInteractive']['interface'] ?? '') === 'wan' && $by['GW_WAN/LAN_qInteractive']['dnpipe'] === 'U1_LAN_qInteractive' &&
-	$by['GW_LTE/LAN_qInteractive']['pdnpipe'] === 'D2_LAN_qInteractive' && $by['GW_VPN/GUEST_qInteractive']['interface'] === 'opt5', 'probe rules use the queues of their gateway pair');
+check(($by['GW_WAN/LAN_qInteractive']['interface'] ?? '') === 'wan,opt5' && $by['GW_WAN/LAN_qInteractive']['dnpipe'] === 'U1_LAN_qInteractive' &&
+	$by['GW_LTE/LAN_qInteractive']['pdnpipe'] === 'D2_LAN_qInteractive' && $by['GW_VPN/GUEST_qInteractive']['interface'] === 'wan,opt5', 'probe rules use the queues of their gateway pair');
 check($by['GW_WAN/LAN_qInteractive']['dscp'] === $by['GW_LTE/LAN_qInteractive']['dscp'] && $by['GW_WAN/LAN_qInteractive']['dscp'] !== $by['GW_WAN/GUEST_qInteractive']['dscp'],
 	'same DSCP per interface on all gateways');
-check(array_slice($p['rules'], -6) == $pr, 'probe rules at the end of the block');
+check(array_slice($p['rules'], -4) == $pr, 'probe rules at the end of the block');
 
 /* validation: no interface limiters needed in gateway mode */
 $e = array();
@@ -149,7 +151,7 @@ foreach (scg_cfg_get('dnshaper/queue') as $pp) {
 check(($cq['D1_LAN_qDefault'] ?? '') === 'LimDown' && ($cq['U2_GUEST_qBulk'] ?? '') === 'Backup_Up' && !isset($cq['D_LAN_qDefault']) && count($cq) == 32,
 	'config: pair queues created, old single queues removed (' . count($cq) . ')');
 $cr = scg_cfg_get('filter/rule');
-check(count(gw_rules($cr)) == 24 && count(probe_rules($cr)) == 6 && !array_filter(if_rules($cr), function($r) { return isset($r['dnpipe']); }), 'config: gateway rules, probes and tagging interface rules');
+check(count(gw_rules($cr)) == 16 && count(probe_rules($cr)) == 4 && !array_filter(if_rules($cr), function($r) { return isset($r['dnpipe']); }), 'config: gateway rules, probes and tagging interface rules');
 $fl = array_values(array_filter($cr, function($r) { return !empty($r['floating']); }));
 check(scg_leading_generated_floating($fl) == count(array_filter($fl, 'scg_is_generated_rule')) && end($cr)['descr'] === 'Default allow', 'generated rules at the top, own rule kept');
 check(scg_gw_follow_read() === array('GW_VPN' => 1), 'follow file: ' . @file_get_contents(SCG_GW_FOLLOW));
@@ -165,14 +167,16 @@ $GLOBALS['FAKE_GWSTATUS']['GW_WAN'] = 'down';
 $out = quiet(function() { return scg_gw_follow_refresh(); });
 check($out === array('GW_VPN'), 'WAN down: VPN gateway rules rewritten (' . json_encode($out) . ')');
 $after = scg_cfg_get('filter/rule');
-$va = array_merge(gw_rules($after, 'GW_VPN'), array_values(array_filter(probe_rules($after), function($r) { return $r['scg_gw'] === 'GW_VPN'; })));
+$va = array_merge(gw_rules($after, 'GW_VPN'), array_values(array_filter(probe_rules($after), function($r) { return in_array('GW_VPN', explode(',', $r['scg_gw']), true); })));
 $ok = count($va) == 10;
 foreach ($va as $x) {
-	$ok = $ok && strpos($x['dnpipe'], 'U2_') === 0 && strpos($x['pdnpipe'], 'D2_') === 0 && $x['interface'] === 'opt5';
+	$ok = $ok && strpos($x['dnpipe'], 'U2_') === 0 && strpos($x['pdnpipe'], 'D2_') === 0 && $x['interface'] === 'opt5,opt3' && $x['scg_gw'] === 'GW_VPN,GW_LTE';
 }
 check($ok && count($after) == count($before), 'VPN rules and probes now use pair 2, rule count unchanged');
 $wt = function($rules, $gw) { return array_map(function($r) { return $r['tracker']; }, gw_rules($rules, $gw)); };
-check($wt($before, 'GW_WAN') === $wt($after, 'GW_WAN') && array_slice($before, 0, 20) == array_slice($after, 0, 20), 'other rules unchanged (trackers kept)');
+$nif = count(if_rules($before));
+check($nif > 0 && array_slice($before, 0, $nif) == array_slice($after, 0, $nif), 'interface rules unchanged (trackers kept)');
+check(gw_rules($after, 'GW_WAN')[0]['interface'] === 'wan' && gw_rules($after, 'GW_WAN')[0]['dnpipe'] === 'U1_LAN_qRealtime', 'set split: WAN keeps pair 1 alone');
 check(!array_intersect($wt($before, 'GW_VPN'), $wt($after, 'GW_VPN')), 'rewritten rules get new trackers');
 $fl = array_values(array_filter($after, function($r) { return !empty($r['floating']); }));
 check(scg_leading_generated_floating($fl) == count(array_filter($fl, 'scg_is_generated_rule')), 'still at the top of the floating list');

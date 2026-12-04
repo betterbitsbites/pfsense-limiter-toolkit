@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.13) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.14) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -96,7 +96,12 @@ and application assignments are converted automatically and shown for review.
   are moved along. Order: catch-all → qDefault, then the classes from low to
   high (the last matching match rule wins), then bulk devices / penalty box.
   In pipe = upload queue, out pipe = download queue; the rule description
-  shows the pipes, e.g. `SCG Pipe U/D_ILAN_qGames Steam`.
+  shows the pipes, e.g. `SCG Pipe U/D_ILAN_qGames Steam`. The ports of a
+  class are collected in port aliases (`SCG_P_<class>_TCP`, `_UDP`, `_TU` for
+  both, `_SRC` for source ports; `SCG_P_NOQUIC` = UDP except 443), so each
+  interface needs only one rule per class and protocol. Generated aliases say
+  *do not delete, used by ShaperClassGen rules* in their description; they are
+  rewritten on every *Generate / Update*.
 - Alias `SCG_LOCALNETS` (RFC 1918, ULA, link-local, multicast): this traffic
   is never shaped, so inter-VLAN traffic stays free.
 - *Options > Shape connections started from the internet (port forwards)*
@@ -106,8 +111,10 @@ and application assignments are converted automatically and shown for review.
   the interface rules (it enters on the WAN); the forward is applied before
   the filter, so the rule sees the inside host. Connections started inside
   only meet their existing state on the WAN, never this rule. In the mode
-  *Queues per gateway* one rule per gateway and interface with that
-  gateway's queues (`D<n>_/U<n>_`).
+  *Queues per gateway* one rule per limiter pair and interface with that
+  pair's queues (`D<n>_/U<n>_`). Gateways that use the same pair (e.g. a WAN
+  and the VPN tunnels running over it) share one rule on all their
+  interfaces; this applies to the gateway, inbound and probe rules.
 - Optional (*Options > Measure latency per interface*): one more floating
   match rule per interface at the end of the generated block, see
   [Latency per interface](#latency-per-interface).

@@ -188,6 +188,13 @@ History of changes: `CHANGELOG.md`.
   the page shows the recommendation per VPN gateway.
   OpenVPN servers (`server` = true): preset not shaped, hint without
   warning (issue #30).
+- **Fewer rules (issue #32):** `scg_port_alias_specs()` turns the port
+  entries of each class into port aliases `SCG_P_<class>_<TCP|UDP|TU>[_SRC]`
+  (single port → no alias) plus `SCG_P_NOQUIC`; alias descriptions end with
+  `SCG_ALIAS_HINT`. Gateway mode: `scg_gw_rule_sets()` merges targets with the
+  same pair and IP version into one rule set (`interface` comma list,
+  `scg_gw` = gateways comma-separated); `scg_gw_follow_refresh()` rewrites
+  all rules with `scg_gw` when a follower changes pair.
 - **Default mode:** new installs (no saved settings) start in `gateway` mode
   with `scg_gw_prefill()`; saved settings without `mode` stay `single`
   (issue #31).
