@@ -195,6 +195,13 @@ History of changes: `CHANGELOG.md`.
   same pair and IP version into one rule set (`interface` comma list,
   `scg_gw` = gateways comma-separated); `scg_gw_follow_refresh()` rewrites
   all rules with `scg_gw` when a follower changes pair.
+- **Templates (issue #33):** settings key `templates` (id => normalized
+  template, `scg_tpl_check()`); `scg_games_all/p2p_all/others_all($s)` = built-in
+  lists + `scg_tpl_items()` (entries in the built-in format, `role`, `tpl`).
+  Use the `*_all` functions wherever the lists are shown or read. App classes
+  of templates are restored in `scg_load_settings()`; template ASNs feed
+  `scg_gamenet_asns()`. Import/remove/export run in the Class Generator page
+  (own form, `?tplexport=<id>|all`). Example files in `templates/`.
 - **Default mode:** new installs (no saved settings) start in `gateway` mode
   with `scg_gw_prefill()`; saved settings without `mode` stay `single`
   (issue #31).

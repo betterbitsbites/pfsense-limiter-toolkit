@@ -66,6 +66,57 @@ $input_errors = array();
 $msgs = array();
 $preview = null;
 
+/* Vorlage(n) als JSON herunterladen (Issue #33) */
+if (isset($_GET['tplexport'])) {
+	$id = (string)$_GET['tplexport'];
+	$t = scg_tpl_export($s, $id);
+	if ($t !== null && preg_match('/^[a-z0-9_-]{1,32}$/', $id)) {
+		header('Content-Type: application/json');
+		header('Content-Disposition: attachment; filename="' . ($id === 'all' ? 'shaperclassgen-templates' : $id) . '.json"');
+		echo json_encode($t, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
+		exit;
+	}
+	$input_errors[] = scg_t('Template not found.');
+}
+
+if ($_POST && in_array($_POST['act'] ?? '', array('tplimport', 'tplremove'), true)) {
+	/* Vorlagen importieren / entfernen: eigenes Formular, uebrige Einstellungen bleiben */
+	if ($_POST['act'] === 'tplremove') {
+		$id = (string)($_POST['tplid'] ?? '');
+		if (isset($s['templates'][$id])) {
+			$msgs[] = scg_t('Template "%s" removed.', $s['templates'][$id]['label']);
+			$s = scg_tpl_remove($s, $id);
+			scg_store_settings($s);
+			write_config('ShaperClassGen: template removed');
+		}
+	} else {
+		$list = array();
+		$f = $_FILES['tplfiles'] ?? null;
+		$n = is_array($f['name'] ?? null) ? count($f['name']) : 0;
+		for ($i = 0; $i < $n; $i++) {
+			if (($f['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+				continue;
+			}
+			$fname = basename((string)$f['name'][$i]);
+			if ($f['error'][$i] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'][$i])) {
+				$input_errors[] = scg_t('%s: upload failed', $fname);
+				continue;
+			}
+			$list = array_merge($list, scg_tpl_parse((string)file_get_contents($f['tmp_name'][$i], false, null, 0, SCG_TPL_MAXSIZE + 1), $fname, $input_errors));
+		}
+		if (!$list && !$input_errors) {
+			$input_errors[] = scg_t('No template file selected.');
+		}
+		if ($list) {
+			$s = scg_tpl_import($s, $list, !empty($_POST['tplreplace']), $msgs, $input_errors);
+			scg_store_settings($s);
+			write_config('ShaperClassGen: templates imported');
+			$msgs[] = scg_t('Click "Generate / Update" to apply.');
+		}
+	}
+	$_POST = array();
+}
+
 if ($_POST) {
 	$act = $_POST['act'] ?? 'save';
 
@@ -138,9 +189,9 @@ if ($_POST) {
 		$s['gamenets_extra'] = trim($_POST['gamenets_extra'] ?? '');
 		$s['gameservers'] = trim($_POST['gameservers'] ?? '');
 		$s['asn_url'] = trim($_POST['asn_url'] ?? $s['asn_url']);
-		$s['games'] = array_values(array_intersect(array_keys(scg_games_list()), (array)($_POST['games'] ?? array())));
-		$s['p2p'] = array_values(array_intersect(array_keys(scg_p2p_list()), (array)($_POST['p2p'] ?? array())));
-		foreach (scg_others_list() as $k => $d) {
+		$s['games'] = array_values(array_intersect(array_map('strval', array_keys(scg_games_all($s))), (array)($_POST['games'] ?? array())));
+		$s['p2p'] = array_values(array_intersect(array_map('strval', array_keys(scg_p2p_all($s))), (array)($_POST['p2p'] ?? array())));
+		foreach (scg_others_all($s) as $k => $d) {
 			$val = $_POST['others'][$k] ?? '';
 			$s['others'][$k] = ($val === '' || isset($classes[$val])) ? $val : '';
 		}
@@ -287,6 +338,11 @@ function gw_vpn_hint($gname, $c, $s, $gws) {
 	}
 	return '<div class="help-block' . ($ok ? '' : ' text-warning') . '" style="margin:4px 0 0;max-width:420px"><small>' . h($txt)
 		. ($ok ? '' : ' <b>' . h(scg_t('The current setting differs.')) . '</b>') . '</small></div>';
+}
+
+/* Kennzeichnung importierter Vorlagen in den Listen */
+function tpl_mark($d) {
+	return empty($d['tpl']) ? '' : ' <small class="text-info">(' . h(scg_t('imported')) . ')</small>';
 }
 
 function class_select($name, $sel, $classes, $allowEmpty = true) {
@@ -572,8 +628,8 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 	<div class="panel-body">
 		<p class="help-block"><?=scg_t('Current platforms with the ports documented by the vendors (game traffic only, no download ports). Many modern games use changing UDP ports on cloud servers; for those, use the game networks below or the real-time devices.')?></p>
 		<div class="row">
-		<?php foreach (scg_games_list() as $k => $d): if (empty($d['m'])) continue; ?>
-			<div class="col-sm-4"><label><input type="checkbox" name="games[]" value="<?=h($k)?>" <?=in_array($k, (array)$s['games']) ? 'checked' : ''?>> <?=h(scg_t($d['label']))?></label></div>
+		<?php foreach (scg_games_all($s) as $k => $d): if (empty($d['m'])) continue; ?>
+			<div class="col-sm-4"><label><input type="checkbox" name="games[]" value="<?=h($k)?>" <?=in_array((string)$k, (array)$s['games'], true) ? 'checked' : ''?>> <?=h(empty($d['tpl']) ? scg_t($d['label']) : $d['label'])?><?=tpl_mark($d)?></label></div>
 		<?php endforeach; ?>
 		</div>
 		<?php $legacy_on = count(array_filter((array)$s['games'], function($k) { $l = scg_games_list(); return isset($l[$k]) && empty($l[$k]['m']); })); ?>
@@ -617,8 +673,8 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('5. Matching: peer-to-peer')?> &rarr; <?=h(scg_role_class($s, 'p2p'))?>
 		<label class="pull-right" style="font-weight:normal;margin:0"><input type="checkbox" class="scg-all" data-target="p2p[]"> <?=scg_t('All')?></label></h2></div>
 	<div class="panel-body"><div class="row">
-		<?php foreach (scg_p2p_list() as $k => $d): ?>
-			<div class="col-sm-3"><label><input type="checkbox" name="p2p[]" value="<?=h($k)?>" <?=in_array($k, (array)$s['p2p']) ? 'checked' : ''?>> <?=h(scg_label($d))?></label></div>
+		<?php foreach (scg_p2p_all($s) as $k => $d): ?>
+			<div class="col-sm-3"><label><input type="checkbox" name="p2p[]" value="<?=h($k)?>" <?=in_array((string)$k, (array)$s['p2p'], true) ? 'checked' : ''?>> <?=h(scg_label($d))?><?=tpl_mark($d)?></label></div>
 		<?php endforeach; ?>
 	</div></div>
 </div>
@@ -640,10 +696,10 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 			</div>
 		</div>
 		<div class="row">
-		<?php foreach (scg_others_list() as $k => $d): ?>
+		<?php foreach (scg_others_all($s) as $k => $d): ?>
 			<div class="col-sm-4" style="margin-bottom:6px">
 				<div class="row">
-					<div class="col-xs-6"><?=h(scg_label($d))?></div>
+					<div class="col-xs-6"><?=h(scg_label($d))?><?=tpl_mark($d)?></div>
 					<div class="col-xs-6"><?=class_select("others[{$k}]", $s['others'][$k] ?? '', $classes)?></div>
 				</div>
 			</div>
@@ -691,9 +747,46 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 </nav>
 </form>
 
+<div class="panel panel-default">
+	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('Templates: games, applications, peer-to-peer')?></h2></div>
+	<div class="panel-body">
+		<p class="help-block"><?=scg_t('Add a game or application later without a package update: import a template file (JSON, e.g. Fortnite.json). Imported games and peer-to-peer entries are selected right away, applications get the class of their role. Examples: folder templates/ in the project repository; "Export all" writes the built-in entries as templates to copy from.')?></p>
+		<form method="post" action="firewall_shaper_classgen.php" enctype="multipart/form-data" class="form-inline">
+			<input type="hidden" name="act" value="tplimport">
+			<input type="file" name="tplfiles[]" accept=".json,application/json" multiple class="form-control">
+			<label style="font-weight:normal;margin:0 10px"><input type="checkbox" name="tplreplace" value="1"> <?=scg_t('Replace templates with the same id')?></label>
+			<button type="submit" class="btn btn-sm btn-primary"><i class="fa-solid fa-upload"></i> <?=scg_t('Import templates')?></button>
+			<a class="btn btn-sm btn-default" href="?tplexport=all"><i class="fa-solid fa-download"></i> <?=scg_t('Export all')?></a>
+		</form>
+		<?php $tpls = (array)($s['templates'] ?? array()); if ($tpls): ?>
+		<table class="table table-condensed table-striped" style="margin-top:10px">
+			<thead><tr><th><?=scg_t('Template')?></th><th>id</th><th><?=scg_t('Type')?></th><th><?=scg_t('Role')?></th><th><?=scg_t('Ports')?></th><th></th></tr></thead>
+			<tbody>
+			<?php foreach ($tpls as $tid => $t): ?>
+				<tr>
+					<td><?=h($t['label'])?><?=($t['note'] ?? '') !== '' ? '<br><small class="text-muted">' . h($t['note']) . '</small>' : ''?></td>
+					<td><code><?=h($tid)?></code></td>
+					<td><?=h(scg_t(array('game' => 'Game', 'app' => 'Application', 'p2p' => 'Peer-to-peer')[$t['kind']] ?? $t['kind']))?></td>
+					<td><?=h($t['role'])?> &rarr; <?=h(scg_role_class($s, $t['role']))?></td>
+					<td><small><?=h(implode(', ', array_map(function ($e) { return $e['proto'] . ' ' . $e['ports'] . (($e['side'] ?? 'dst') !== 'dst' ? ' (' . $e['side'] . ')' : ''); }, (array)$t['entries'])))?><?=!empty($t['asns']) ? '<br>AS' . h(implode(', AS', $t['asns'])) : ''?></small></td>
+					<td style="white-space:nowrap">
+						<a class="btn btn-xs btn-default" href="?tplexport=<?=h(urlencode((string)$tid))?>"><i class="fa-solid fa-download"></i> <?=scg_t('Export')?></a>
+						<form method="post" action="firewall_shaper_classgen.php" style="display:inline" onsubmit="return confirm(<?=h(json_encode(scg_t('Remove this template? Its rules disappear with the next "Generate / Update".')))?>)">
+							<input type="hidden" name="act" value="tplremove"><input type="hidden" name="tplid" value="<?=h($tid)?>">
+							<button type="submit" class="btn btn-xs btn-danger"><i class="fa-solid fa-trash-can"></i> <?=scg_t('Remove')?></button>
+						</form>
+					</td>
+				</tr>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php endif; ?>
+	</div>
+</div>
+
 <?php
 $scg_defaults = array();
-foreach (scg_others_list() as $k => $d) {
+foreach (scg_others_all($s) as $k => $d) {
 	$scg_defaults[$k] = $d['def'] === '' ? '' : scg_role_class($s, $d['def']);
 }
 ?>

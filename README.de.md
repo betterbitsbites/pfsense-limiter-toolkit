@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.14)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.15)
 
 [English](README.md) · Deutsch
 
@@ -354,6 +354,19 @@ nicht. Das Paket bietet deshalb vier Wege, die sich kombinieren lassen:
    für Spiele mit TCP oder wechselnden Ports, z. B. Minecraft Java. Das Paket
    legt dafür den Alias `SCG_GAMESERVERS` an; Hostnamen löst pfSense
    regelmäßig neu auf.
+
+### Vorlagen (Spiele und Anwendungen selbst ergänzen)
+
+Spiele, Anwendungen und Peer-to-Peer-Einträge, die nicht eingebaut sind,
+lassen sich als **Vorlagen** ergänzen: kleine JSON-Dateien mit Name, Art,
+Rolle (Klasse) und Ports. Im Klassen-Generator importiert *Templates* eine
+oder mehrere Dateien (z. B. `Fortnite.json`), listet die importierten mit
+*Export* und *Remove*, und *Export all* schreibt die eingebauten Einträge als
+Vorlagen zum Abschreiben. Importierte Spiele und Peer-to-Peer-Einträge sind
+gleich ausgewählt, Anwendungen bekommen die Klasse ihrer Rolle. Vorlagen
+liegen in den Paket-Einstellungen (bleiben bei Neuinstallation, sind im
+pfSense-Backup); ihre Ports landen in denselben Port-Aliasen wie die
+eingebauten Einträge. Format und Beispiele: [`templates/`](templates/).
 
 ## Was erzeugt wird
 

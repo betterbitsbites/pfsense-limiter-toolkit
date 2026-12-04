@@ -1,0 +1,15 @@
+{
+  "format": "shaperclassgen-template/1",
+  "kind": "game",
+  "id": "fortnite",
+  "label": "Fortnite",
+  "role": "games",
+  "entries": [
+    { "proto": "udp", "ports": "3478-3479" },
+    { "proto": "udp", "ports": "5060" },
+    { "proto": "udp", "ports": "5062" },
+    { "proto": "udp", "ports": "6250" },
+    { "proto": "udp", "ports": "12000-65000" }
+  ],
+  "note": "UDP ports from Epic Games support (port forwarding for Fortnite). TCP left out (downloads). UDP 12000-65000 is wide: other UDP traffic in that range is prioritized too."
+}

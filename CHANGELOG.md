@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.15
+- **Templates for games, applications and peer-to-peer** (issue #33): add
+  entries yourself without a package update. Class Generator > *Templates*:
+  import one or several JSON files (`shaperclassgen-template/1`: kind, id,
+  label, role, ports, optional AS numbers for games), list, export and remove
+  them; *Export all* writes the built-in entries as templates. Same id: only
+  replaced with *Replace templates with the same id*. Strict checks (format,
+  ports, roles, no built-in ids, 64 KB per file). Imported games/P2P are
+  selected right away, apps get the class of their role. Stored in the
+  package settings. Examples and format: `templates/` (Fortnite, Mumble).
+
 ## 0.7.14
 - **Far fewer generated rules** (issue #32). On a setup with 10 interfaces
   and 6 gateways, 770 floating rules were generated; every filter reload has

@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.14');
+define('SCG_VERSION', '0.7.15');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -332,6 +332,248 @@ function scg_gamenet_presets() {
 	);
 }
 
+/* ------------------------------------------------------------------ */
+/* Vorlagen: Spiele, Anwendungen, P2P als JSON importieren (Issue #33)  */
+/* ------------------------------------------------------------------ */
+define('SCG_TPL_FORMAT', 'shaperclassgen-template/1');
+define('SCG_TPL_MAXSIZE', 65536);     /* Bytes je Datei */
+define('SCG_TPL_MAXENTRIES', 64);
+
+function scg_tpl_roles() {
+	return array('control', 'voip', 'games', 'interactive', 'default', 'low', 'p2p');
+}
+
+/* Liste der eingebauten Eintraege einer Art */
+function scg_tpl_builtin($kind) {
+	return $kind === 'game' ? scg_games_list() : ($kind === 'p2p' ? scg_p2p_list() : scg_others_list());
+}
+
+/*
+ * Eine Vorlage pruefen und vereinheitlichen. Liefert die Vorlage oder null
+ * (Grund in $err).
+ */
+function scg_tpl_check($t, &$err) {
+	$err = '';
+	if (!is_array($t)) {
+		$err = scg_t('not a template object');
+		return null;
+	}
+	if (($t['format'] ?? '') !== SCG_TPL_FORMAT) {
+		$err = scg_t('unknown format (expected %s)', SCG_TPL_FORMAT);
+		return null;
+	}
+	$kind = (string)($t['kind'] ?? '');
+	if (!in_array($kind, array('game', 'app', 'p2p'), true)) {
+		$err = scg_t('kind must be game, app or p2p');
+		return null;
+	}
+	$id = (string)($t['id'] ?? '');
+	if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,31}$/', $id)) {
+		$err = scg_t('id must be 1-32 characters a-z, 0-9, _ and -');
+		return null;
+	}
+	foreach (array('game', 'app', 'p2p') as $k) {
+		if (isset(scg_tpl_builtin($k)[$id])) {
+			$err = scg_t('id "%s" is a built-in entry', $id);
+			return null;
+		}
+	}
+	$label = trim((string)($t['label'] ?? ''));
+	if ($label === '' || strlen($label) > 60 || preg_match('/[\x00-\x1f<>]/', $label)) {
+		$err = scg_t('label missing, too long (max. 60) or with invalid characters');
+		return null;
+	}
+	$role = (string)($t['role'] ?? ($kind === 'game' ? 'games' : ($kind === 'p2p' ? 'p2p' : 'default')));
+	if (!in_array($role, scg_tpl_roles(), true)) {
+		$err = scg_t('role must be one of: %s', implode(', ', scg_tpl_roles()));
+		return null;
+	}
+	$entries = array();
+	$list = $t['entries'] ?? null;
+	if (!is_array($list) || !$list || count($list) > SCG_TPL_MAXENTRIES) {
+		$err = scg_t('entries: 1 to %d needed', SCG_TPL_MAXENTRIES);
+		return null;
+	}
+	foreach ($list as $i => $e) {
+		$proto = is_array($e) ? (string)($e['proto'] ?? '') : '';
+		$ports = is_array($e) ? trim((string)($e['ports'] ?? '')) : '';
+		$side = is_array($e) ? (string)($e['side'] ?? 'dst') : '';
+		if (!in_array($proto, array('tcp', 'udp', 'tcp/udp'), true) || !in_array($side, array('dst', 'src', 'both'), true) ||
+		    !preg_match('/^(\d{1,5})(?:-(\d{1,5}))?$/', $ports, $m) || (int)$m[1] < 1 || (int)($m[2] ?? $m[1]) > 65535 ||
+		    (int)$m[1] > (int)($m[2] ?? $m[1])) {
+			$err = scg_t('entry %d: proto tcp, udp or tcp/udp, ports "N" or "N-M" (1-65535), side dst, src or both', $i + 1);
+			return null;
+		}
+		$entries[] = array('proto' => $proto, 'ports' => $ports, 'side' => $side);
+	}
+	$asns = array();
+	foreach ((array)($t['asns'] ?? array()) as $a) {
+		if (!preg_match('/^(?:AS)?(\d{1,10})$/i', (string)$a, $m)) {
+			$err = scg_t('invalid AS number: %s', (string)$a);
+			return null;
+		}
+		$asns[] = (int)$m[1];
+	}
+	if ($asns && $kind !== 'game') {
+		$err = scg_t('asns are only allowed for games');
+		return null;
+	}
+	if (count($asns) > 16) {
+		$err = scg_t('at most 16 AS numbers');
+		return null;
+	}
+	return array('format' => SCG_TPL_FORMAT, 'kind' => $kind, 'id' => $id, 'label' => $label, 'role' => $role,
+		'entries' => $entries, 'asns' => array_values(array_unique($asns)), 'note' => substr(trim((string)($t['note'] ?? '')), 0, 200));
+}
+
+/* JSON-Text einer Datei: ein Vorlagen-Objekt oder eine Liste davon. Liefert gueltige Vorlagen, Fehler in $errors */
+function scg_tpl_parse($text, $fname, &$errors) {
+	if (strlen($text) > SCG_TPL_MAXSIZE) {
+		$errors[] = scg_t('%s: file too large (max. %d KB)', $fname, SCG_TPL_MAXSIZE / 1024);
+		return array();
+	}
+	$j = json_decode($text, true);
+	if (!is_array($j)) {
+		$errors[] = scg_t('%s: not valid JSON', $fname);
+		return array();
+	}
+	$list = isset($j['format']) ? array($j) : (array_keys($j) === range(0, count($j) - 1) ? $j : array($j));
+	$out = array();
+	foreach ($list as $t) {
+		$c = scg_tpl_check($t, $err);
+		if ($c === null) {
+			$errors[] = scg_t('%s: %s', $fname, $err);
+			continue;
+		}
+		$out[] = $c;
+	}
+	return $out;
+}
+
+/*
+ * Vorlagen uebernehmen. Gleiche id: nur mit $replace ersetzen. Neue Spiele
+ * und P2P-Eintraege werden gleich ausgewaehlt, neue Anwendungen bekommen die
+ * Klasse ihrer Rolle.
+ */
+function scg_tpl_import($s, $list, $replace, &$msgs, &$errors) {
+	$have = (array)($s['templates'] ?? array());
+	foreach ($list as $t) {
+		$id = $t['id'];
+		if (isset($have[$id]) && !$replace) {
+			$errors[] = scg_t('Template "%s" is already imported. Tick "Replace templates with the same id" to update it.', $id);
+			continue;
+		}
+		if (isset($have[$id]) && $have[$id]['kind'] !== $t['kind']) {
+			$s = scg_tpl_remove($s, $id);
+		}
+		$new = !isset($have[$id]) || $have[$id]['kind'] !== $t['kind'];
+		$have[$id] = $t;
+		if ($new) {
+			if ($t['kind'] === 'game') {
+				$s['games'] = array_values(array_unique(array_merge((array)$s['games'], array($id))));
+			} elseif ($t['kind'] === 'p2p') {
+				$s['p2p'] = array_values(array_unique(array_merge((array)$s['p2p'], array($id))));
+			} else {
+				$s['others'][$id] = scg_role_class($s, $t['role']);
+			}
+		}
+		$msgs[] = scg_t($new ? 'Template "%s" imported.' : 'Template "%s" replaced.', $t['label']);
+	}
+	$s['templates'] = $have;
+	return $s;
+}
+
+function scg_tpl_remove($s, $id) {
+	unset($s['templates'][$id], $s['others'][$id]);
+	$s['games'] = array_values(array_diff((array)$s['games'], array($id)));
+	$s['p2p'] = array_values(array_diff((array)$s['p2p'], array($id)));
+	return $s;
+}
+
+/*
+ * Importierte Vorlagen einer Art im Format der eingebauten Listen:
+ * id => array('label', 'm' => 1, 'tpl' => 1, 'role', 'def', 'e' => Eintraege).
+ */
+function scg_tpl_items($s, $kind) {
+	$out = array();
+	foreach ((array)($s['templates'] ?? array()) as $id => $t) {
+		if (!is_array($t) || ($t['kind'] ?? '') !== $kind) {
+			continue;
+		}
+		$e = array();
+		$lbl = scg_short_label($t['label']);
+		foreach ((array)$t['entries'] as $x) {
+			$p = explode('-', $x['ports']);
+			foreach ($x['proto'] === 'tcp/udp' ? array('tcp', 'udp') : array($x['proto']) as $pr) {
+				$e[] = array($lbl, $pr, $p[0], $p[1] ?? $p[0], $x['side'] ?? 'dst');
+			}
+		}
+		$out[(string)$id] = array('label' => $t['label'], 'm' => 1, 'tpl' => 1, 'role' => $t['role'], 'def' => $t['role'], 'e' => $e,
+			'asns' => (array)($t['asns'] ?? array()));
+	}
+	return $out;
+}
+
+function scg_games_all($s) {
+	return scg_games_list() + scg_tpl_items($s, 'game');
+}
+function scg_p2p_all($s) {
+	return scg_p2p_list() + scg_tpl_items($s, 'p2p');
+}
+function scg_others_all($s) {
+	return scg_others_list() + scg_tpl_items($s, 'app');
+}
+
+/* Eingebauten oder importierten Eintrag als Vorlage (Export) */
+function scg_tpl_from_item($kind, $id, $d) {
+	if (!empty($d['tpl'])) {
+		return null;
+	}
+	$entries = array();
+	$seen = array();
+	foreach ($d['e'] as $e) {
+		if (!in_array($e[1], array('tcp', 'udp'), true) || (string)$e[2] === '') {
+			return null;  /* ICMP, GRE, ESP: keine Ports, nicht als Vorlage darstellbar */
+		}
+		$ports = ((string)$e[2] === (string)$e[3]) ? (string)$e[2] : "{$e[2]}-{$e[3]}";
+		$side = $e[4] ?? 'dst';
+		$k = "{$ports}|{$side}";
+		if (isset($seen[$k]) && $entries[$seen[$k]]['proto'] !== $e[1]) {
+			$entries[$seen[$k]]['proto'] = 'tcp/udp';
+			continue;
+		}
+		$seen[$k] = count($entries);
+		$x = array('proto' => $e[1], 'ports' => $ports);
+		if ($side !== 'dst') {
+			$x['side'] = $side;
+		}
+		$entries[] = $x;
+	}
+	$role = $kind === 'game' ? 'games' : ($kind === 'p2p' ? 'p2p' : (($d['def'] ?? '') !== '' ? $d['def'] : 'default'));
+	return array('format' => SCG_TPL_FORMAT, 'kind' => $kind, 'id' => $id . '-copy', 'label' => $d['label'], 'role' => $role,
+		'entries' => $entries, 'note' => 'Exported from the built-in list of ShaperClassGen ' . SCG_VERSION);
+}
+
+/* Export: eine importierte Vorlage, oder alle (eingebaute als Beispiele plus importierte) */
+function scg_tpl_export($s, $id) {
+	if ($id !== 'all') {
+		$t = $s['templates'][$id] ?? null;
+		return is_array($t) ? $t : null;
+	}
+	$out = array();
+	foreach (array('game', 'app', 'p2p') as $kind) {
+		foreach (scg_tpl_builtin($kind) as $k => $d) {
+			if (isset($d['e']) && $d['e'] && ($t = scg_tpl_from_item($kind, $k, $d)) !== null) {
+				$out[] = $t;
+			}
+		}
+	}
+	foreach ((array)($s['templates'] ?? array()) as $t) {
+		$out[] = $t;
+	}
+	return $out;
+}
+
 /* Gewaehlte ASNs: Nummer => Bezeichnung */
 function scg_gamenet_asns($s) {
 	$out = array();
@@ -340,6 +582,16 @@ function scg_gamenet_asns($s) {
 		if (isset($pre[$k])) {
 			foreach ($pre[$k]['asn'] as $n) {
 				$out[(int)$n] = scg_short_label($pre[$k]['label']);
+			}
+		}
+	}
+	/* ASNs ausgewaehlter Spiel-Vorlagen (Issue #33) */
+	foreach (scg_tpl_items($s, 'game') as $k => $d) {
+		if (in_array($k, (array)($s['games'] ?? array()), true)) {
+			foreach ($d['asns'] as $n) {
+				if (!isset($out[(int)$n])) {
+					$out[(int)$n] = scg_short_label($d['label']);
+				}
 			}
 		}
 	}
@@ -489,6 +741,7 @@ function scg_default_settings($scheme = 'simple') {
 		'localnets' => '10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 224.0.0.0/4 fc00::/7 fe80::/10 ff00::/8',
 		'mode' => 'single',   /* 'single' | 'gateway' (0.7.0, Queues pro Gateway) */
 		'gw' => array(),      /* Gateway => array('down', 'up', 'cap', 'follow') */
+		'templates' => array(), /* importierte Vorlagen: id => Vorlage (Issue #33) */
 	);
 	foreach (scg_classes($scheme) as $c => $d) {
 		$s['classes'][$c] = array('weight' => $d['weight'], 'aqm' => 'codel', 'qlimit' => '');
@@ -560,6 +813,11 @@ function scg_load_settings() {
 		}
 	}
 	$s['scheme'] = $scheme;
+	/* Klassen importierter Anwendungen (nicht in den Standardwerten) */
+	foreach (scg_tpl_items($s, 'app') as $k => $d) {
+		$c = $saved['others'][$k] ?? null;
+		$s['others'][$k] = (is_string($c) && ($c === '' || isset($valid[$c]))) ? $c : scg_role_class($scheme, $d['role']);
+	}
 	return $s;
 }
 
@@ -759,25 +1017,28 @@ function scg_collect_entries($s) {
 			}
 		}
 	}
-	$gl = scg_games_list();
+	/* importierte Vorlagen (Issue #33) mit eigener Rolle */
+	$gl = scg_games_all($s);
 	foreach ((array)$s['games'] as $k) {
 		if (isset($gl[$k])) {
+			$c = scg_role_class($sch, $gl[$k]['role'] ?? 'games');
 			foreach ($gl[$k]['e'] as $e) {
 				$e[0] = scg_short_label($gl[$k]['label']);
-				$raw[scg_role_class($sch, 'games')][] = $e;
+				$raw[$c][] = $e;
 			}
 		}
 	}
-	$pl = scg_p2p_list();
+	$pl = scg_p2p_all($s);
 	foreach ((array)$s['p2p'] as $k) {
 		if (isset($pl[$k])) {
+			$c = scg_role_class($sch, $pl[$k]['role'] ?? 'p2p');
 			foreach ($pl[$k]['e'] as $e) {
 				$e[0] = scg_short_label($pl[$k]['label']);
-				$raw[scg_role_class($sch, 'p2p')][] = $e;
+				$raw[$c][] = $e;
 			}
 		}
 	}
-	$ol = scg_others_list();
+	$ol = scg_others_all($s);
 	foreach ($ol as $k => $d) {
 		$c = $s['others'][$k] ?? '';
 		if ($c === '' || !isset($raw[$c])) {

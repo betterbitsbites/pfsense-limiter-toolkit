@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.14) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.15) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -145,6 +145,19 @@ package offers four ways that can be combined:
    to them (TCP and UDP) goes to the game/real-time class, e.g. for Minecraft
    Java. The package creates the alias `SCG_GAMESERVERS`; pfSense re-resolves
    host names regularly.
+
+### Templates (add games and apps yourself)
+
+Games, applications and peer-to-peer entries that are not built in can be
+added as **templates**: small JSON files with name, kind, role (class) and
+ports. In the Class Generator, *Templates* imports one or several files
+(e.g. `Fortnite.json`), lists the imported ones with *Export* and *Remove*,
+and *Export all* writes the built-in entries as templates to copy from.
+Imported games and peer-to-peer entries are selected right away;
+applications get the class of their role. Templates are stored with the
+package settings (survive reinstalls, part of the pfSense backup); their ports
+go into the same port aliases as the built-in entries. Format and examples:
+[`templates/`](templates/).
 
 ## Autorate
 

@@ -1,0 +1,11 @@
+{
+  "format": "shaperclassgen-template/1",
+  "kind": "app",
+  "id": "mumble",
+  "label": "Mumble voice chat",
+  "role": "voip",
+  "entries": [
+    { "proto": "tcp/udp", "ports": "64738" }
+  ],
+  "note": "Default Mumble server port (TCP control, UDP voice)."
+}
