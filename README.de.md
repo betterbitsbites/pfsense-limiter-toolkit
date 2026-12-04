@@ -368,6 +368,22 @@ liegen in den Paket-Einstellungen (bleiben bei Neuinstallation, sind im
 pfSense-Backup); ihre Ports landen in denselben Port-Aliasen wie die
 eingebauten Einträge. Format und Beispiele: [`templates/`](templates/).
 
+**Breite Portbereiche fangen anderen Verkehr mit.** Manche Hersteller nennen
+große Bereiche (z. B. Fortnite: UDP 12000–65000); alles andere in diesem
+Bereich bekommt dann dieselbe Klasse. Zeigt eine Echtzeit-Queue (z. B.
+`U1_LAN_qRealtime`) in Limiter Live längere Zeit mehrere Mbit/s, auf der
+pfSense nachsehen, welche Hosts den Bereich nutzen (`<if>` = echter
+Interface-Name, z. B. `igb1`; Bereich anpassen):
+
+```
+pfctl -ss | awk '$1=="<if>" && $2=="udp" && $4=="<-" {n=split($3,a,":"); p=a[n]+0; if (p>=12000 && p<=65000) print}'
+```
+
+Jede Zeile zeigt das Ziel (Adresse:Port) und den lokalen Host. Anrufe,
+Spiele und Fernwartung sind in Ordnung; große Übertragungen dort heißen:
+Bereich in der Vorlage enger fassen oder das Spiel nur dort auswählen, wo
+gespielt wird.
+
 ## Was erzeugt wird
 
 - Pro aktivem Interface und Limiter 4 bzw. 7 Queues `D_<Kürzel>_<Klasse>` bzw.

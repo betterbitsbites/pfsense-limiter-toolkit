@@ -159,6 +159,20 @@ package settings (survive reinstalls, part of the pfSense backup); their ports
 go into the same port aliases as the built-in entries. Format and examples:
 [`templates/`](templates/).
 
+**Wide port ranges catch other traffic.** Some vendors list large ranges
+(e.g. Fortnite: UDP 12000–65000); everything else in that range then gets the
+same class. If a real-time queue (e.g. `U1_LAN_qRealtime`) shows several
+Mbit/s for a long time in Limiter Live, check which hosts use the range on the
+pfSense (`<if>` = real interface name, e.g. `igb1`; adjust the range):
+
+```
+pfctl -ss | awk '$1=="<if>" && $2=="udp" && $4=="<-" {n=split($3,a,":"); p=a[n]+0; if (p>=12000 && p<=65000) print}'
+```
+
+Each line shows the destination (address:port) and the local host. Calls,
+games and remote desktop are fine; large transfers there mean: narrow the
+range in the template or select the game only where it is played.
+
 ## Autorate
 
 ![Autorate settings and service status](docs/images/autorate.png)
