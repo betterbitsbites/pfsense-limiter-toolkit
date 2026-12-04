@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.12) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.13) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -198,7 +198,8 @@ carries traffic is controlled, at the same time. A VPN gateway can follow a
 gateway group (OpenVPN client over a failover group) or the default gateway
 of pfSense (e.g. WireGuard, whose packets take the default route). Gateways marked
 *Limited data volume* are pinged only with the echo targets, once per second,
-and not at all while idle. Switching the mode needs one state reset.
+and not at all while idle. Switching the mode needs one state reset. New
+installs start in this mode; existing settings keep theirs.
 
 **VPN tunnels: which setting?** The Class Generator detects how each VPN
 gateway's tunnel is carried, preselects the matching setting the first time

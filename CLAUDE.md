@@ -188,6 +188,9 @@ History of changes: `CHANGELOG.md`.
   the page shows the recommendation per VPN gateway.
   OpenVPN servers (`server` = true): preset not shaped, hint without
   warning (issue #30).
+- **Default mode:** new installs (no saved settings) start in `gateway` mode
+  with `scg_gw_prefill()`; saved settings without `mode` stay `single`
+  (issue #31).
 - Package version is printed below the tabs by `scg_tabs()` (issue #27).
 - **Follow the default gateway:** `follow` = `SCG_GW_DEFAULT` (`@default`);
   `scg_gw_group_active()` resolves it via `scg_gw_default_active()`

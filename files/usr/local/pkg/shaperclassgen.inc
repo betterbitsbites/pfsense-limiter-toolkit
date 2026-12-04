@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.12');
+define('SCG_VERSION', '0.7.13');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -510,8 +510,13 @@ function scg_load_settings() {
 		$saved = json_decode(file_get_contents(SCG_BACKUP), true);
 	}
 	if (!is_array($saved)) {
-		/* Neue Installation: 4-Klassen-Schema */
-		return scg_default_settings('simple');
+		/* Neue Installation: 4-Klassen-Schema, Queues pro Gateway (issue #31) */
+		$s = scg_default_settings('simple');
+		$s['mode'] = 'gateway';
+		if (function_exists('scg_gateways')) {
+			$s['gw'] = scg_gw_prefill($s);
+		}
+		return $s;
 	}
 	/* Gespeicherte Einstellungen ohne Schema stammen aus Versionen vor 0.5 = klassisch */
 	$scheme = scg_scheme($saved['scheme'] ?? 'classic');

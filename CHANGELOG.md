@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.13
+- *Queues per gateway* is no longer marked *test* and is the default for new
+  installs (issue #31); the default gateway and VPN gateways are preset
+  (limiters still have to be chosen). Existing settings keep their mode.
+
 ## 0.7.12
 - Class Generator, *Limiters per gateway* (issue #30): OpenVPN **server**
   tunnels (e.g. remote access) are often left unshaped on purpose. Their hint

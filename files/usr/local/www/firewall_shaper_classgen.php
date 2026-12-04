@@ -357,7 +357,7 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 	<div class="panel-heading"><h2 class="panel-title"><?=scg_t('Shaping mode')?></h2></div>
 	<div class="panel-body">
 		<div class="radio" style="margin-top:0"><label><input type="radio" name="mode" value="single" class="scg-mode" <?=!$gwmode ? 'checked' : ''?>> <?=scg_t('One limiter pair for all interfaces (as before)')?></label></div>
-		<div class="radio"><label><input type="radio" name="mode" value="gateway" class="scg-mode" <?=$gwmode ? 'checked' : ''?>> <?=scg_t('Queues per gateway')?> <span class="label label-warning"><?=scg_t('test')?></span></label></div>
+		<div class="radio"><label><input type="radio" name="mode" value="gateway" class="scg-mode" <?=$gwmode ? 'checked' : ''?>> <?=scg_t('Queues per gateway')?></label></div>
 		<span class="help-block"><?=scg_t('With queues per gateway, the interface rules only mark the traffic with interface and class. Each gateway interface puts marked traffic into the queues of the limiters assigned below, so the queue follows the line a connection actually leaves through (failover, load balancing, VPN). Switching the mode needs one state reset after "Generate / Update".')?></span>
 	</div>
 </div>

@@ -48,5 +48,15 @@ $pf = scg_gw_prefill($s);
 check(($pf['GW_VPN']['follow'] ?? '') === 'GRP_FAILOVER', 'first run: VPN gateway preset follows the group');
 check(($pf['GW_LTE']['down'] ?? 'x') === '', 'first run: backup WAN stays empty');
 
+/* new install (issue #31): queues per gateway, VPN preset */
+$savedset = scg_cfg_get(SCG_CFG, '');
+$bk = @file_get_contents(SCG_BACKUP);
+scg_cfg_set(SCG_CFG, '');
+@unlink(SCG_BACKUP);
+$n = scg_load_settings();
+check($n['mode'] === 'gateway' && ($n['gw']['GW_VPN']['follow'] ?? '') === 'GRP_FAILOVER', 'new install: queues per gateway, VPN preset');
+scg_cfg_set(SCG_CFG, $savedset);
+if ($bk !== false) { file_put_contents(SCG_BACKUP, $bk); }
+
 if ($savedgw === null) { unset($config['gateways']); } else { $config['gateways'] = $savedgw; }
 if ($savedovpn === null) { unset($config['openvpn']); } else { $config['openvpn'] = $savedovpn; }

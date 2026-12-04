@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.12)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.13)
 
 [English](README.md) · Deutsch
 
@@ -234,7 +234,8 @@ gleichzeitig. Ein VPN-Gateway kann einer Gateway-Gruppe folgen (OpenVPN-Client
 über eine Failover-Gruppe) oder dem Standard-Gateway der pfSense (z. B.
 WireGuard, dessen Pakete der Standardroute folgen). Gateways mit *Begrenztes Datenvolumen* werden nur
 mit den Echo-Zielen gepingt, einmal pro Sekunde, im Leerlauf gar nicht. Der
-Moduswechsel braucht einmal einen State-Reset.
+Moduswechsel braucht einmal einen State-Reset. Neue Installationen starten in
+diesem Modus; vorhandene Einstellungen behalten ihren.
 
 **VPN-Tunnel: welche Einstellung?** Der Klassen-Generator erkennt, wie der
 Tunnel eines VPN-Gateways transportiert wird, wählt beim ersten Mal (und bei
