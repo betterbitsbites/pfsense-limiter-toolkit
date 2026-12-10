@@ -41,7 +41,11 @@ History of changes: `CHANGELOG.md`.
 - Commits: no `Claude-Session:` lines. Keep `Co-Authored-By` if used.
 - Version number lives in three places: `SCG_VERSION` in
   `files/usr/local/pkg/shaperclassgen.inc`, `VERSION=` in `install.sh`, and
-  the headings/install text in both READMEs. Add an entry to `CHANGELOG.md`.
+  the intro line ("version x.y.z") of both READMEs. Add an entry to
+  `CHANGELOG.md` (short; it keeps only the recent versions).
+- **Docs describe the current state only**, short: no history of earlier
+  steps, versions or issue numbers in the READMEs. Only the latest release
+  is kept on GitHub (older releases and tags are deleted after a new one).
 
 ## Files
 
