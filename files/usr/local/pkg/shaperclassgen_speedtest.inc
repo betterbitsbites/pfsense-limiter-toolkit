@@ -18,7 +18,7 @@ require_once("/usr/local/pkg/shaperclassgen_autorate.inc");
 define('SCG_ST_DB', '/var/db/scg_speedtest.jsonl');
 define('SCG_ST_LOCK', '/var/run/scg_speedtest.lock');
 define('SCG_ST_STATUS', '/var/run/scg_speedtest.json');
-define('SCG_ST_FILE', '/var/tmp/scg_speedtest.bin');
+define('SCG_ST_FILE', '/var/db/scg_speedtest.bin');
 define('SCG_ST_SCRIPT', '/usr/local/pkg/shaperclassgen_speedtest.php');
 define('SCG_ST_CURL', '/usr/local/bin/curl');
 define('SCG_ST_RESUME_GRACE', 6);   /* s Autorate stays paused after a test */
@@ -327,7 +327,14 @@ function scg_st_transfer($dir, $a, $real) {
 /* Upload chunk (random data, created once; Cloudflare limits the body size) */
 function scg_st_prepare_file($a) {
 	$need = 25 * 1024 * 1024;
-	if (!file_exists(SCG_ST_FILE) || filesize(SCG_ST_FILE) != $need) {
+	/* old place (before 0.7.19) in world-writable /var/tmp */
+	if (is_file('/var/tmp/scg_speedtest.bin') && !is_link('/var/tmp/scg_speedtest.bin')) {
+		@unlink('/var/tmp/scg_speedtest.bin');
+	}
+	if (is_link(SCG_ST_FILE)) {
+		@unlink(SCG_ST_FILE);
+	}
+	if (!is_file(SCG_ST_FILE) || filesize(SCG_ST_FILE) != $need) {
 		exec('/bin/dd if=/dev/urandom of=' . escapeshellarg(SCG_ST_FILE) . ' bs=1048576 count=25 2>/dev/null');
 	}
 }

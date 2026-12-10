@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.18');
+define('SCG_VERSION', '0.7.19');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -972,8 +972,8 @@ function scg_validate($s, &$errors) {
 			$errors[] = scg_t('"%s" is not a valid AS number.', $t);
 		}
 	}
-	if (scg_gamenet_asns($s) && (!preg_match('#^https?://#', (string)$s['asn_url']) || substr_count((string)$s['asn_url'], '%s') != 1)) {
-		$errors[] = scg_t('The ASN list URL must start with http(s):// and contain %%s exactly once.', '');
+	if (scg_gamenet_asns($s) && (!preg_match('#^https://#', (string)$s['asn_url']) || substr_count((string)$s['asn_url'], '%s') != 1 || substr_count((string)$s['asn_url'], '%') != 1)) {
+		$errors[] = scg_t('The ASN list URL must start with https:// and contain %%s exactly once.', '');
 	}
 	$nets = preg_split('/\s+/', trim($s['localnets']));
 	if (empty($nets) || $nets[0] === '') {
@@ -1413,7 +1413,7 @@ function scg_build_plan($s, $status = null) {
 	foreach ($asns as $n => $lbl) {
 		$lbl = ($lbl === "AS{$n}") ? '' : $lbl;
 		$asns[$n] = $lbl;
-		$plan['aliases'][scg_gamenet_alias($n)] = array('url' => sprintf($s['asn_url'], $n), 'descr' => trim(SCG_QTAG . " Game network AS{$n} {$lbl}") . ' - ' . SCG_ALIAS_HINT);
+		$plan['aliases'][scg_gamenet_alias($n)] = array('url' => str_replace('%s', (string)$n, (string)$s['asn_url']), 'descr' => trim(SCG_QTAG . " Game network AS{$n} {$lbl}") . ' - ' . SCG_ALIAS_HINT);
 	}
 	list($gsdst, $gsentries) = scg_gameservers($s);
 	if ($gsentries) {
@@ -2536,8 +2536,12 @@ function scg_dn_recreate($rulesfile = SCG_DN_RULES) {
 	foreach (array_keys($pipes) as $pn) {
 		mwexec('/sbin/dnctl pipe delete ' . intval($pn), true);
 	}
-	$qfile = $rulesfile . '.scg_q';
-	$pfile = $rulesfile . '.scg_p';
+	/* own files in a root-only directory: fixed names in /tmp could be symlinks of another user */
+	$qfile = tempnam('/var/run/', 'scg_dnq');
+	$pfile = tempnam('/var/run/', 'scg_dnp');
+	if ($qfile === false || $pfile === false) {
+		return array($before, $before);
+	}
 	file_put_contents($qfile, implode("\n", $qlines) . "\n");
 	file_put_contents($pfile, implode("\n", $plines) . "\n");
 	if ($qlines) {

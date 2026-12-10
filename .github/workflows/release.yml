@@ -21,12 +21,15 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      # actions pinned by commit; the checkout keeps no token in .git/config
+      # (the workspace is copied into the FreeBSD VM)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ env.TAG }}
+          persist-credentials: false
 
       - name: Build packages on FreeBSD
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
         with:
           release: "15.0"
           usesh: true

@@ -50,7 +50,7 @@ check(scg_dn_recreate() === array(0, 0) && !$GLOBALS['mwexec_log'], 'all queues 
 touch("$W/run/dn_noaqm");
 $GLOBALS['mwexec_log'] = array();
 $GLOBALS['mwexec_hook'] = function ($cmd) {
-	if (preg_match("/dnctl '([^']+\\.scg_[qp])'/", $cmd, $m)) {
+	if (preg_match("/dnctl '([^']+\\/scg_dn[qp][^']*)'/", $cmd, $m)) {
 		$GLOBALS['dn_loaded'][] = file_get_contents($m[1]);
 	}
 };
@@ -62,8 +62,8 @@ $qdel = preg_match_all('/dnctl queue delete \'?(\d+)/', $log, $m);
 check($rc[0] == 28, 'counts affected queues (' . $rc[0] . ')');
 check($qdel == 28 && max($m[1]) == 28, 'deletes only the queues of the affected limiter (' . $qdel . ')');
 check(strpos($log, 'dnctl pipe delete 3') !== false && strpos($log, 'dnctl pipe delete 4') === false, 'deletes only the affected limiter');
-$posQ = strpos($log, ".scg_q'");
-$posP = strpos($log, ".scg_p'");
+$posQ = strpos($log, "/scg_dnq");
+$posP = strpos($log, "/scg_dnp");
 check($posQ !== false && $posP !== false && $posQ > strpos($log, 'dnctl pipe delete 3') && $posQ < $posP,
 	'loads the queues first, then the limiter');
 check(strpos($log, "rules.limiter'") === false, 'does not reload the whole rules file');

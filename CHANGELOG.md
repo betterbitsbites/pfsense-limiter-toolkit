@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.19
+- **Security review fixes:**
+  - Re-creating limiters writes its dnctl files with random names in the
+    root-only `/var/run` instead of fixed names in `/tmp` (a symlink there
+    could have made root overwrite another file).
+  - The speed test upload file moved from the world-writable `/var/tmp` to
+    `/var/db`; a symlink in its place is removed.
+  - Limiter Live: killing connections, resetting states, the expire fix and
+    re-creating limiters also need the Class Generator privilege; the Limiter
+    Live privilege alone only shows.
+  - The ASN list URL must use `https://` and contain no `%` besides the one
+    `%s` (inserted with `str_replace`, an extra `%d` no longer breaks
+    "Generate").
+  - Release workflow: actions pinned by commit, checkout keeps no token.
+
 ## 0.7.18
 - **Follow refresh skips deleted gateways and interfaces** (issue #35): when
   the Autorate service rewrites gateway rules after a group failover, only

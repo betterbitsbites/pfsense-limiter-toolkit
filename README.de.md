@@ -1,4 +1,4 @@
-# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.18)
+# pfSense Limiter Toolkit (pfSense-pkg-ShaperClassGen 0.7.19)
 
 [English](README.md) · Deutsch
 
@@ -126,8 +126,10 @@ Knopf an (setzt den Wert sofort und als System Tunable).
   (Port-Weiterleitungen), die nicht geshapt sind (Option aus, Ziel-Interface
   nicht geshapt oder vor den Inbound-Regeln gestartet), und Verbindungen der pfSense
   selbst, jeweils mit **Kill**-Knopf. pf zeigt nicht, welche Queue eine
-  Verbindung nutzt; es sind also Kandidaten. Wer Limiter Live öffnen darf,
-  kann die Knöpfe benutzen.
+  Verbindung nutzt; es sind also Kandidaten. Die Knöpfe (auch „States
+  zurücksetzen“, die Expire-Korrektur und das Neuanlegen der Limiter)
+  brauchen zusätzlich das Recht für Firewall > Shaper Class Generator; das
+  Recht für Limiter Live allein zeigt nur an.
 
 ### Latenz je Interface
 

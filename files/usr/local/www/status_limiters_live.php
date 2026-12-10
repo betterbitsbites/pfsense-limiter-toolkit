@@ -199,6 +199,18 @@ if (isset($_GET['conns'])) {
 	exit;
 }
 
+/* Actions that change something (kill states, tunable, re-create limiters) need the
+   Class Generator privilege too; the status page privilege alone only shows */
+$scg_may_change = !function_exists('isAllowedPage') || isAllowedPage('firewall_shaper_classgen.php');
+if ($_POST && !$scg_may_change && in_array($_POST['act'] ?? '', array('killconn', 'resetif', 'fixexpire', 'recreate'), true)) {
+	if (in_array($_POST['act'], array('killconn', 'resetif'), true)) {
+		header("Content-Type: application/json");
+		echo json_encode(array('error' => scg_t('Not allowed: this needs the privilege for Firewall > Shaper Class Generator.')));
+		exit;
+	}
+	$_POST = array();
+}
+
 /* Einzelne Verbindung beenden / alle Verbindungen eines Interfaces zuruecksetzen (AJAX) */
 if ($_POST && in_array($_POST['act'] ?? '', array('killconn', 'resetif'), true)) {
 	header("Content-Type: application/json");

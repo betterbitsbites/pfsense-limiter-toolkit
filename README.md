@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.18) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.19) for traffic
 shaping with **limiters** (dummynet, WF2Q+). It includes:
 
 - **Class Generator**: creates traffic classes as limiter child queues under
@@ -326,8 +326,9 @@ button that sets it immediately and as a system tunable.
   forwards) that are not shaped (option off, target interface not shaped, or
   started before the inbound rules) and connections of pfSense itself, each
   with a **Kill** button. pf does not show which queue a connection uses,
-  so these are candidates. Anyone with access to Limiter Live can use the
-  buttons.
+  so these are candidates. The buttons (and "Reset states", the expire fix
+  and re-creating limiters) also need the privilege for Firewall > Shaper
+  Class Generator; the Limiter Live privilege alone only shows.
 
 ### Latency per interface
 
