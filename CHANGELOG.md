@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.20
+- **Generate / Update no longer skips rules of new aliases** (issue #36):
+  when the generated aliases did not exist yet (first run, after Remove or a
+  reinstall), the firewall reload in the same request did not know them and
+  skipped their rules ("Unresolvable destination alias"). The package now
+  rebuilds pfSense's alias table before its own reloads and when the Autorate
+  service re-reads the config.
+
 ## 0.7.19
 - **Security review fixes:**
   - Re-creating limiters writes its dnctl files with random names in the
@@ -38,17 +46,6 @@
   install gives limiters only to the WAN of the default route. The
   recommendation stays visible below each VPN gateway; for a gateway that is
   not shaped it is plain info, yellow only when a shaped gateway differs.
-
-## 0.7.15
-- **Templates for games, applications and peer-to-peer** (issue #33): add
-  entries yourself without a package update. Class Generator > *Templates*:
-  import one or several JSON files (`shaperclassgen-template/1`: kind, id,
-  label, role, ports, optional AS numbers for games), list, export and remove
-  them; *Export all* writes the built-in entries as templates. Same id: only
-  replaced with *Replace templates with the same id*. Strict checks (format,
-  ports, roles, no built-in ids, 64 KB per file). Imported games/P2P are
-  selected right away, apps get the class of their role. Stored in the
-  package settings. Examples and format: `templates/` (Fortnite, Mumble).
 
 ## Earlier versions
 

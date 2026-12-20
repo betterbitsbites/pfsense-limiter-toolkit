@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.19');
+define('SCG_VERSION', '0.7.20');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -67,17 +67,41 @@ function scg_cfg_get($path, $default = null) {
  */
 function scg_cfg_reload() {
 	global $config;
+	$ok = false;
 	if (function_exists('config_read_file')) {
-		return @config_read_file(true, false) !== false;
-	}
-	if (function_exists('parse_config')) {
+		$ok = @config_read_file(true, false) !== false;
+	} elseif (function_exists('parse_config')) {
 		$fresh = @parse_config(true);
 		if (is_array($fresh) && !empty($fresh)) {
 			$config = $fresh;
-			return true;
+			$ok = true;
 		}
 	}
-	return false;
+	if ($ok) {
+		scg_alias_table_refresh();
+	}
+	return $ok;
+}
+
+/*
+ * pfSense resolves aliases through a table that each PHP process builds once
+ * when config.inc is loaded. Aliases created later in the same process are
+ * "unresolvable" for filter_configure_sync() and their rules are skipped.
+ */
+function scg_alias_table_refresh() {
+	if (function_exists('alias_make_table')) {
+		alias_make_table();
+	}
+}
+
+/* Reload the firewall in this process, with the current aliases */
+function scg_filter_reload_sync() {
+	scg_alias_table_refresh();
+	if (function_exists('filter_configure_sync')) {
+		filter_configure_sync();
+	} else {
+		filter_configure();
+	}
 }
 
 /* Dem Autorate-Dienst melden, dass sich Regeln oder Limiter geaendert haben */
@@ -1988,11 +2012,7 @@ function scg_apply($s, &$errors, &$msgs) {
 
 	scg_dnctl_delete($removed);
 	/* Synchron laden, damit die Queues danach geprueft werden koennen */
-	if (function_exists('filter_configure_sync')) {
-		filter_configure_sync();
-	} else {
-		filter_configure();
-	}
+	scg_filter_reload_sync();
 	if (function_exists('clear_subsystem_dirty')) {
 		clear_subsystem_dirty('shaper');
 		clear_subsystem_dirty('filter');
@@ -3717,11 +3737,7 @@ function scg_gw_follow_refresh($status = null) {
 	}
 	write_config("ShaperClassGen: Gateway-Regeln nachgezogen (" . implode(', ', $what) . ")");
 	/* Synchron, damit neue States nach dem Zuruecksetzen schon die neuen Regeln sehen */
-	if (function_exists('filter_configure_sync')) {
-		filter_configure_sync();
-	} else {
-		filter_configure();
-	}
+	scg_filter_reload_sync();
 	foreach (array_keys($changed) as $gw) {
 		$real = $gws[$gw]['real'] ?? '';
 		if ($real !== '' && preg_match('/^[A-Za-z0-9_.]+$/', $real)) {

@@ -4,7 +4,7 @@
 
 ![pfSense Limiter Toolkit: 12,8 ms Ping im Mittel bei 803 Mbit/s Download](docs/images/hero.png)
 
-Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.19) für Traffic
+Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.20) für Traffic
 Shaping mit **Limitern** (dummynet, WF2Q+):
 
 - **Klassen-Generator**: Verkehrsklassen als Child-Queues der Limiter plus
