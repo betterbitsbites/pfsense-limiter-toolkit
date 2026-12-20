@@ -49,4 +49,4 @@
 
 ## Earlier versions
 
-Versions before 0.7.15 are in the git history (`git log`).
+Versions before 0.7.16 are in the git history (`git log`).
