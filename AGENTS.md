@@ -321,8 +321,8 @@ On a real pfSense: `sh install.sh` as root (tcsh: run `sh` first for
   `harness/gate.json`. If `harness/FAILED` exists, stop and report it, because
   three attempts in a row have failed and a human has to look.
 - Edit rules in `AGENTS.md` and skills in `.agents/skills/`, then run
-  `python3 harness/sync.py`, because `CLAUDE.md` and `.claude/skills/` are
-  generated from them and manual edits there get lost.
+  `python3 harness/sync.py`, because `CLAUDE.md`, `.claude/skills/` and the
+  Stop hooks in `.claude/settings.json` and `.codex/hooks.json` are generated and manual edits there get lost.
 - Open items are GitHub issues in this repo. Work on one issue per
   session, because changes stay small and traceable; reference it in commits
   (`Refs #4`) and close it with the last commit (`Fixes #4`) or via
