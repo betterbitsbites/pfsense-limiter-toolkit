@@ -5,3 +5,4 @@
 2.8.1 FreeBSD:15:amd64
 2.9.0 FreeBSD:16:amd64
 2.9.1 FreeBSD:16:amd64
+2.9.2 FreeBSD:16:amd64

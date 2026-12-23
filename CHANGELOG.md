@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.21
+- **Limiter Live, bypass list without pfSense's own pings** (issue #37): ICMP
+  states of pfSense itself (Autorate, latency probes, gateway monitoring) are
+  no longer listed as connections that may bypass the limiters.
+- **Limiter Live, VLAN parent** (issue #38): the counters of the VLANs are
+  subtracted from their parent interface, which no longer shows the VLAN
+  traffic a second time.
+- **pfSense 2.9.2** (issue #39): ready-made package; install with `fetch` and
+  `pkg-static add` of the local file (on 2.9.2 `pkg-static add` cannot verify
+  GitHub's download server).
+
 ## 0.7.20
 - **Generate / Update no longer skips rules of new aliases** (issue #36):
   when the generated aliases did not exist yet (first run, after Remove or a
@@ -39,14 +50,6 @@
   of unchanged rules stay. The plan never builds rules for interfaces that no
   longer exist (also not when gateway rules follow a group).
 
-## 0.7.16
-- **New gateways start not shaped** (issue #34). Gateways missing from the
-  settings (e.g. a newly added VPN tunnel) no longer get the recommended
-  setting automatically, so unused tunnels are not shaped by accident. A fresh
-  install gives limiters only to the WAN of the default route. The
-  recommendation stays visible below each VPN gateway; for a gateway that is
-  not shaped it is plain info, yellow only when a shaped gateway differs.
-
 ## Earlier versions
 
-Versions before 0.7.16 are in the git history (`git log`).
+Versions before 0.7.17 are in the git history (`git log`).

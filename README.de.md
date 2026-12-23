@@ -4,7 +4,7 @@
 
 ![pfSense Limiter Toolkit: 12,8 ms Ping im Mittel bei 803 Mbit/s Download](docs/images/hero.png)
 
-Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.20) für Traffic
+Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.21) für Traffic
 Shaping mit **Limitern** (dummynet, WF2Q+):
 
 - **Klassen-Generator**: Verkehrsklassen als Child-Queues der Limiter plus
@@ -17,13 +17,16 @@ Die Oberfläche folgt der Sprache der pfSense (Englisch oder Deutsch).
 
 ## Installation
 
-Auf der pfSense als root, mit fertigem Paket (pfSense CE 2.8.1, 2.9.0, 2.9.1):
+Auf der pfSense als root, mit fertigem Paket (pfSense CE 2.8.1, 2.9.0, 2.9.1, 2.9.2):
 
     pkg-static delete -y pfSense-pkg-ShaperClassGen
-    pkg-static add https://github.com/betterbitsbites/pfsense-limiter-toolkit/releases/latest/download/pfSense-<version>-pkg-ShaperClassGen.pkg
+    fetch -o /tmp/scg.pkg https://github.com/betterbitsbites/pfsense-limiter-toolkit/releases/latest/download/pfSense-<version>-pkg-ShaperClassGen.pkg
+    pkg-static add /tmp/scg.pkg
 
 `<version>` durch die pfSense-Version ersetzen. Die erste Zeile braucht es nur
 beim Update; Einstellungen bleiben erhalten.
+Das Paket wird zuerst mit `fetch` geladen: Auf pfSense 2.9.2 kann `pkg-static add`
+das Zertifikat des GitHub-Downloadservers nicht prüfen.
 
 Andere pfSense-Versionen: Paket auf der pfSense bauen (geht in tcsh):
 

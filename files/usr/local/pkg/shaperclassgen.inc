@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.20');
+define('SCG_VERSION', '0.7.21');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2934,6 +2934,10 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 				$ids[] = $inpair[$s['right'] . '|' . $s['left']];
 			}
 		} elseif (isset($wan[$s['if']]) && $s['dir'] === 'out' && $s['lnat'] === '') {
+			/* eigene Pings der pfSense (Autorate, Latenz-Proben, Gateway-Ueberwachung): kein Verkehr, nur Rauschen */
+			if (in_array($s['proto'], array('icmp', 'icmp6', 'ipv6-icmp'), true)) {
+				continue;
+			}
 			$grp = 'self';
 			$client = $s['left'];
 			$remote = $s['right'];
@@ -3067,11 +3071,25 @@ function scg_tunnel_reset_states($real, $states) {
 /* Zaehler aller zugewiesenen Interfaces */
 function scg_if_counters() {
 	$out = array();
+	/* FreeBSD zaehlt den Verkehr eines VLANs auch am Eltern-Interface mit: VLAN-Zaehler dort abziehen */
+	$children = array();
+	foreach ((array)scg_cfg_get('vlans/vlan', array()) as $v) {
+		if (is_array($v) && !empty($v['if']) && !empty($v['vlanif'])) {
+			$children[$v['if']][] = $v['vlanif'];
+		}
+	}
 	foreach (get_configured_interface_with_descr() as $if => $descr) {
 		$real = scg_if_real($if);
 		$st = scg_if_bytes($real);
 		if ($st === null) {
 			continue;
+		}
+		foreach ($children[$real] ?? array() as $c) {
+			$cs = scg_if_bytes($c);
+			if ($cs !== null) {
+				$st['in'] = max(0, $st['in'] - $cs['in']);
+				$st['out'] = max(0, $st['out'] - $cs['out']);
+			}
 		}
 		$kind = scg_if_kind($if, $real);
 		$out[] = array('if' => $if, 'descr' => $descr, 'real' => $real, 'in' => $st['in'], 'out' => $st['out'],
