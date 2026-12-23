@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.23
+- **English config history** (issue #45): the package wrote some config
+  change descriptions in German (generate, remove, gateway rules following a
+  group member); they are English now. Tested in a lab with dual WAN, a
+  gateway group and an OpenVPN client following the group (failover and
+  return, parallel gateways, latency per gateway, VPN state reset, limited
+  data volume).
+
 ## 0.7.22
 - **Port forwards in Limiter Live** (issue #40): on pfSense 2.9 the WAN state
   of a port forward has the interface `all`; it is now matched to the WAN, so
@@ -49,13 +57,6 @@
     "Generate").
   - Release workflow: actions pinned by commit, checkout keeps no token.
 
-## 0.7.18
-- **Follow refresh skips deleted gateways and interfaces** (issue #35): when
-  the Autorate service rewrites gateway rules after a group failover, only
-  gateways and interfaces that exist right now get rules. Settings of deleted
-  ones are skipped, dropped from the follow file, logged once per refresh and
-  still reported as orphaned in the Class Generator; never created again.
-
 ## Earlier versions
 
-Versions before 0.7.18 are in the git history (`git log`).
+Versions before 0.7.19 are in the git history (`git log`).

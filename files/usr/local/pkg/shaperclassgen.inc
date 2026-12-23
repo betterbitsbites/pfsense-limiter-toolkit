@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.22');
+define('SCG_VERSION', '0.7.23');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2023,7 +2023,7 @@ function scg_apply($s, &$errors, &$msgs) {
 	$s['sepshift'] = true;
 	scg_store_settings($s);
 	scg_gw_follow_write(scg_gw_mode($s) ? $plan['follow'] : null);
-	write_config("ShaperClassGen: " . count($plan['queues']) . " Queues und " . count($new) . " Regeln erzeugt");
+	write_config("ShaperClassGen: " . count($plan['queues']) . " queues and " . count($new) . " rules generated");
 
 	scg_dnctl_delete($removed);
 	/* Synchron laden, damit die Queues danach geprueft werden koennen */
@@ -2097,7 +2097,7 @@ function scg_remove_all(&$msgs) {
 	$st['sepshift'] = true;
 	scg_store_settings($st);
 	scg_gw_follow_write(null);
-	write_config("ShaperClassGen: generierte Objekte entfernt");
+	write_config("ShaperClassGen: generated objects removed");
 	scg_dnctl_delete($oldnums);
 	filter_configure();
 	scg_ar_signal();
@@ -3809,7 +3809,7 @@ function scg_gw_follow_refresh($status = null) {
 	foreach ($changed as $gw => $np) {
 		$what[] = "{$gw} -> {$np}";
 	}
-	write_config("ShaperClassGen: Gateway-Regeln nachgezogen (" . implode(', ', $what) . ")");
+	write_config("ShaperClassGen: gateway rules followed (" . implode(', ', $what) . ")");
 	/* Synchron, damit neue States nach dem Zuruecksetzen schon die neuen Regeln sehen */
 	scg_filter_reload_sync();
 	foreach (array_keys($changed) as $gw) {
