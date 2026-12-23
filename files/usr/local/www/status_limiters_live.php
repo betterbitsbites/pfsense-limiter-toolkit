@@ -187,6 +187,7 @@ if (isset($_GET['getstats'])) {
 	$snap['autorate'] = scg_ar_status();
 	$snap['ifaces'] = scg_if_counters();
 	$snap['cfg'] = scg_live_cfg();
+	$snap['filtererr'] = scg_filter_load_error();
 	echo json_encode($snap);
 	exit;
 }
@@ -273,6 +274,7 @@ if ($aqmmsg) {
 	print_info_box(htmlspecialchars($aqmmsg[0]), $aqmmsg[1]);
 }
 ?>
+<div class="alert alert-danger" id="scg_filtererr" style="display:none"></div>
 <div class="alert alert-warning" id="scg_aqmwarn" style="display:none">
 	<form method="post" action="status_limiters_live.php" style="margin:0">
 		<?=scg_t('<b>AQM (CoDel) is not active on <span id="scg_aqmcount">0</span> queues.</b> The kernel rejects AQM while a limiter carries traffic ("config_aqm: flowset busy"), so queues changed during operation run as tail drop with a full-length queue and much higher latency. Re-creating the affected limiters attaches the queues to a fresh scheduler; traffic through them is interrupted for a moment.')?>
@@ -416,7 +418,7 @@ events.push(function() {
 	/* Translate; %s placeholders are replaced in order */
 	function t(s) {
 		var r = I18N[s] !== undefined ? I18N[s] : s;
-		for (var i = 1; i < arguments.length; i++) r = r.replace('%s', arguments[i]);
+		for (var i = 1; i < arguments.length; i++) { var v = String(arguments[i]); r = r.replace('%s', function() { return v; }); }
 		return r;
 	}
 
@@ -694,6 +696,9 @@ events.push(function() {
 		data.pipes.forEach(function(p) { p.queues.forEach(function(q) { if (q.aqm === 'missing') noAqm++; }); });
 		$('#scg_aqmcount').text(noAqm);
 		$('#scg_aqmwarn').toggle(noAqm > 0);
+		/* Issue #50: pf hat den letzten Regelsatz abgelehnt */
+		var fe = data.filtererr;
+		$('#scg_filtererr').toggle(!!fe).html(fe ? esc(t('pfSense could not load the firewall rules (%s), so the firewall keeps running the previous rules and generated rules may not be active. Fix the cause, then click "Generate / Update". pfSense reports: %s', new Date(fe.t * 1000).toLocaleString(), fe.text)) : '');
 		data.pipes.forEach(function(p) {
 			var fair = fairShares(p);
 			h += '<div class="panel panel-default" data-scg-sec="pipe_' + esc(p.name) + '"><div class="panel-heading"><h2 class="panel-title">' +

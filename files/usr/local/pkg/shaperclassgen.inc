@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.24');
+define('SCG_VERSION', '0.7.25');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -101,14 +101,63 @@ function scg_alias_table_refresh() {
 	}
 }
 
-/* Reload the firewall in this process, with the current aliases */
+/*
+ * Reload the firewall in this process, with the current aliases. Returns the
+ * text of pfSense's notice if pf rejected the new ruleset during this reload
+ * (the firewall then keeps running the previous rules), else null.
+ */
 function scg_filter_reload_sync() {
 	scg_alias_table_refresh();
+	$t0 = time();
 	if (function_exists('filter_configure_sync')) {
 		filter_configure_sync();
 	} else {
 		filter_configure();
 	}
+	$e = scg_filter_load_error();
+	return ($e !== null && $e['t'] >= $t0 - 1) ? $e['text'] : null;
+}
+
+/*
+ * pf rejected the last ruleset (issue #50)? pfSense then files the notice
+ * "filter_load" ("There were error(s) loading the rules ...") and keeps the
+ * previous rules. Resolved once a later reload finished ("Done" as the last
+ * line of filter_reload_status, newer than the notice).
+ * Returns array('t' => time of the notice, 'text' => notice) or null.
+ */
+function scg_filter_load_error($notices = null, $statusfile = '/var/run/filter_reload_status') {
+	if ($notices === null) {
+		if (!function_exists('get_notices')) {
+			@include_once('notices.inc');
+		}
+		$notices = function_exists('get_notices') ? get_notices() : array();
+	}
+	$t = null;
+	$text = '';
+	foreach ((array)$notices as $time => $n) {
+		if (is_array($n) && (($n['id'] ?? '') === 'filter_load') && ($t === null || (int)$time > $t)) {
+			$t = (int)$time;
+			/* pfSense stores the notice HTML-escaped; plain text here, escaped again on output */
+			$text = html_entity_decode((string)($n['notice'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		}
+	}
+	if ($t === null) {
+		return null;
+	}
+	$m = @filemtime($statusfile);
+	if ($m !== false && $m > $t + 1) {
+		$tail = (string)@file_get_contents($statusfile, false, null, max(0, (int)@filesize($statusfile) - 512));
+		$lines = preg_split('/\R/', trim($tail));
+		$last = trim((string)end($lines));
+		$done = array('Done');
+		if (function_exists('gettext')) {
+			$done[] = gettext('Done');
+		}
+		if (in_array($last, $done, true)) {
+			return null;
+		}
+	}
+	return array('t' => $t, 'text' => $text);
 }
 
 /* Dem Autorate-Dienst melden, dass sich Regeln oder Limiter geaendert haben */
@@ -2049,7 +2098,11 @@ function scg_apply($s, &$errors, &$msgs) {
 
 	scg_dnctl_delete($removed);
 	/* Synchron laden, damit die Queues danach geprueft werden koennen */
-	scg_filter_reload_sync();
+	$ferr = scg_filter_reload_sync();
+	if ($ferr !== null) {
+		/* Issue #50: pf hat den Regelsatz abgelehnt, die Firewall laeuft mit den alten Regeln */
+		$errors[] = scg_t('pfSense could not load the new firewall rules, so the firewall keeps running the previous rules and the generated rules are not active. pfSense reports: %s', $ferr);
+	}
 	if (function_exists('clear_subsystem_dirty')) {
 		clear_subsystem_dirty('shaper');
 		clear_subsystem_dirty('filter');
@@ -3834,7 +3887,10 @@ function scg_gw_follow_refresh($status = null) {
 	}
 	write_config("ShaperClassGen: gateway rules followed (" . implode(', ', $what) . ")");
 	/* Synchron, damit neue States nach dem Zuruecksetzen schon die neuen Regeln sehen */
-	scg_filter_reload_sync();
+	$ferr = scg_filter_reload_sync();
+	if ($ferr !== null) {
+		syslog(LOG_WARNING, 'ShaperClassGen: pf rejected the ruleset after the gateway rules followed (' . implode(', ', $what) . '); the previous rules stay active: ' . $ferr);
+	}
 	foreach (array_keys($changed) as $gw) {
 		$real = $gws[$gw]['real'] ?? '';
 		if ($real !== '' && preg_match('/^[A-Za-z0-9_.]+$/', $real)) {

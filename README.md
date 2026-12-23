@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.24) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.25) for traffic
 shaping with **limiters** (dummynet, WF2Q+):
 
 - **Class Generator**: traffic classes as limiter child queues plus floating
@@ -162,6 +162,10 @@ Autorate state, with graphs over 5 minutes and 1–48 hours.
 - **Reset states** per interface and **Kill** for connections that may bypass
   the limiters (started before the last *Generate / Update*). These buttons
   need the Class Generator privilege.
+- If pf rejects the firewall rules (syntax error, from the toolkit or any
+  other rule), *Generate / Update* reports it, and the Class Generator and
+  Limiter Live show a red box until a later reload succeeds: the firewall
+  then still runs the previous rules.
 - Needs `net.inet.ip.dummynet.expire=0`; the page sets it with one click.
 
 ## Speedtest

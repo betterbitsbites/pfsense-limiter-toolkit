@@ -230,6 +230,12 @@ History of changes: `CHANGELOG.md`.
 - **Address family of fixed-address rules (issue #46):** device and penalty
   rules use `scg_addr_ipproto()` (IPv4 → inet, IPv6 → inet6, alias → inet46);
   an IPv4 source in an inet6 rule makes pf reject the whole ruleset.
+- **Rejected ruleset (issue #50):** `scg_filter_load_error()` = newest pfSense
+  notice `filter_load` (text HTML-decoded), unless `/var/run/filter_reload_status`
+  is newer and ends with "Done". `scg_filter_reload_sync()` returns the notice
+  filed during its reload; `scg_apply()` adds it to the errors, the gateway
+  follow refresh logs it. Class Generator and Limiter Live (`getstats.filtererr`)
+  show a red box.
 - Queue length 1..`SCG_QLIMIT_MAX` (10000, issue #48); history and speed
   test lines are type-checked on read (`scg_ar_long_row`, `scg_st_row`); the
   speed test upload file exists only during a test.

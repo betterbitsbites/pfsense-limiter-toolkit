@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.25
+- **Rejected firewall rules are reported** (#50): if pf rejects the ruleset
+  (pfSense keeps the previous rules), *Generate / Update* shows pfSense's error
+  instead of success, and the Class Generator and Limiter Live show a red box
+  until a later reload succeeds. Also covers rejections caused by other rules.
+
 ## 0.7.24
 Found by lab tests (dual WAN, VPN, damaged files, edge cases):
 - **Real-time device / low-priority address** (#46): rules with a fixed IPv4
@@ -51,14 +57,6 @@ Found by lab tests (dual WAN, VPN, damaged files, edge cases):
   `pkg-static add` of the local file (on 2.9.2 `pkg-static add` cannot verify
   GitHub's download server).
 
-## 0.7.20
-- **Generate / Update no longer skips rules of new aliases** (issue #36):
-  when the generated aliases did not exist yet (first run, after Remove or a
-  reinstall), the firewall reload in the same request did not know them and
-  skipped their rules ("Unresolvable destination alias"). The package now
-  rebuilds pfSense's alias table before its own reloads and when the Autorate
-  service re-reads the config.
-
 ## Earlier versions
 
-Versions before 0.7.20 are in the git history (`git log`).
+Versions before 0.7.21 are in the git history (`git log`).

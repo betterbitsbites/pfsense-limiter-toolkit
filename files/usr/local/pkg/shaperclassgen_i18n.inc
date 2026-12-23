@@ -666,6 +666,8 @@ function scg_dict_de() {
 		'echo 1/s, only under load' => 'Echo 1/s, nur bei Last',
 		'interface of the active gateway' => 'Interface des aktiven Gateways',
 		'not controlled on this gateway' => 'auf diesem Gateway nicht geregelt',
+		'pfSense could not load the new firewall rules, so the firewall keeps running the previous rules and the generated rules are not active. pfSense reports: %s' => 'pfSense konnte die neuen Firewall-Regeln nicht laden; die Firewall arbeitet deshalb mit den bisherigen Regeln weiter, die erzeugten Regeln sind nicht aktiv. pfSense meldet: %s',
+		'pfSense could not load the firewall rules (%s), so the firewall keeps running the previous rules and generated rules may not be active. Fix the cause, then click "Generate / Update". pfSense reports: %s' => 'pfSense konnte die Firewall-Regeln nicht laden (%s); die Firewall arbeitet deshalb mit den bisherigen Regeln weiter, erzeugte Regeln sind womöglich nicht aktiv. Ursache beheben und dann „Generate / Update“ klicken. pfSense meldet: %s',
 		'no ping answers, limit at the idle value' => 'keine Ping-Antworten, Limit auf dem Ruhewert',
 		'No ping answers &ndash; limits not raised' => 'Keine Ping-Antworten &ndash; Limits nicht angehoben',
 		'No ping target answers. Without measurements Autorate cannot detect congestion: the limits stay at the value for a quiet line and are not raised under load.' => 'Kein Ping-Ziel antwortet. Ohne Messwerte erkennt Autorate keinen Stau: Die Limits bleiben auf dem Wert für eine ruhige Leitung und werden unter Last nicht angehoben.',

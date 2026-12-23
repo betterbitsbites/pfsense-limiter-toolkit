@@ -275,6 +275,11 @@ if ($input_errors) {
 foreach ($msgs as $m) {
 	print_info_box(h($m), 'info');
 }
+/* Issue #50: pf hat den letzten Regelsatz abgelehnt (nur, wenn nicht schon oben gemeldet) */
+$ferr = scg_filter_load_error();
+if ($ferr !== null && !array_filter((array)$input_errors, function ($e) use ($ferr) { return strpos($e, $ferr['text']) !== false; })) {
+	print_info_box(h(scg_t('pfSense could not load the firewall rules (%s), so the firewall keeps running the previous rules and generated rules may not be active. Fix the cause, then click "Generate / Update". pfSense reports: %s', date('Y-m-d H:i:s', $ferr['t']), $ferr['text'])), 'danger');
+}
 
 scg_tabs('classgen');
 $simple = (scg_scheme($s) == 'simple');
