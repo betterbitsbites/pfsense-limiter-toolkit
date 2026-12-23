@@ -116,7 +116,7 @@ check(!file_exists(SCG_ST_FILE), 'speed test upload chunk removed');
 
 
 /* --- fixed device addresses: rule IP version follows the address (IPv4 in an inet6 rule breaks the whole pf ruleset) --- */
-check(scg_addr_ipproto('10.77.40.10') === 'inet' && scg_addr_ipproto('192.0.2.0/24') === 'inet' && scg_addr_ipproto('2001:db8::1') === 'inet6'
+check(scg_addr_ipproto('198.51.100.10') === 'inet' && scg_addr_ipproto('192.0.2.0/24') === 'inet' && scg_addr_ipproto('2001:db8::1') === 'inet6'
 	&& scg_addr_ipproto('2001:db8::/64') === 'inet6' && scg_addr_ipproto('SOME_ALIAS') === 'inet46', 'IP version from address');
 foreach (array('simple', 'classic') as $sch) {
 	foreach (array(true, false) as $udp) {
