@@ -19,7 +19,7 @@ if [ "$1" = "--build" ]; then
 fi
 
 NAME="pfSense-pkg-ShaperClassGen"
-VERSION="0.7.21"
+VERSION="0.7.22"
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d /tmp/scgbuild.XXXXXX)
 ROOT="${WORK}/root"
@@ -70,12 +70,12 @@ if [ -n "${BUILD_ONLY}" ]; then
 fi
 
 if pkg info -e "${NAME}"; then
-	echo "Entferne vorhandene Version ..."
+	echo "Removing the installed version ..."
 	pkg delete -y "${NAME}"
 fi
 pkg add "${PKGFILE}"
 rm -rf "${WORK}"
 
 echo
-echo "Fertig. Paket: ${PKGFILE}"
-echo "GUI: Firewall > Shaper Klassen-Generator  (bzw. Tab im Traffic Shaper)"
+echo "Done. Package: ${PKGFILE}"
+echo "GUI: Firewall > Shaper Class Generator (also a tab in Firewall > Traffic Shaper)"

@@ -8,7 +8,7 @@ file_put_contents(SCG_APPLIED, (string)(time() - 3600));
 $lines = array();
 exec(SCG_PFCTL . ' -vvss', $lines);
 $st = scg_states_parse($lines);
-check(count($st) == 9 && $st[0]['dir'] === 'in' && $st[1]['lnat'] === '10.0.1.5:40000' && $st[1]['id'] === 'bbbb000000000002/0000abcd', 'pfctl -vvss parsed (' . count($st) . ' states)');
+check(count($st) == 11 && $st[0]['dir'] === 'in' && $st[1]['lnat'] === '10.0.1.5:40000' && $st[1]['id'] === 'bbbb000000000002/0000abcd', 'pfctl -vvss parsed (' . count($st) . ' states)');
 check($st[0]['age'] == 18000 && $st[0]['bytes'] == 2001000 && $st[0]['rule'] === 'Default allow LAN', 'age, bytes and rule description');
 $r = scg_conn_list();
 $g = array();
@@ -17,8 +17,15 @@ foreach ($r['list'] as $c) {
 }
 check(count($g['old'] ?? array()) == 1 && $g['old'][0]['client'] === '10.0.1.5:40000' && $g['old'][0]['ids'] === 'aaaa000000000001/0000abcd,bbbb000000000002/0000abcd',
 	'old LAN connection listed with its NAT state; new one not listed');
-check(count($g['portfwd'] ?? array()) == 1 && $g['portfwd'][0]['client'] === '10.0.3.20:27015' && $g['portfwd'][0]['ids'] === 'cccc000000000004/0000abcd,dddd000000000005/0000abcd',
+$pf = array();
+foreach ($g['portfwd'] ?? array() as $c) {
+	$pf[$c['client']] = $c;
+}
+check(count($pf) == 2 && isset($pf['10.0.3.20:27015']) && $pf['10.0.3.20:27015']['ids'] === 'cccc000000000004/0000abcd,dddd000000000005/0000abcd' && !$pf['10.0.3.20:27015']['rdrpass'],
 	'port forward listed with the inside state');
+check(isset($pf['10.0.3.21:8080']) && $pf['10.0.3.21:8080']['if'] === 'igb0' && $pf['10.0.3.21:8080']['rdrpass'] &&
+	$pf['10.0.3.21:8080']['ids'] === '1111000000000010/0000abcd,1111000000000011/0000abcd',
+	'port forward state on "all" mapped to the WAN by its address, rdr pass flagged');
 check(count($g['self'] ?? array()) == 1 && $g['self'][0]['remote'] === '192.0.2.99:1194', 'pfSense itself listed, its own pings (ICMP) not');
 check($r['list'][0]['rate'] === null, 'first query: no rate yet');
 $r2 = scg_conn_list(null, microtime(true) + 2);

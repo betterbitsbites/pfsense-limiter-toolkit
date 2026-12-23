@@ -41,6 +41,8 @@ $config['dnshaper']['queue'][3]['bandwidth']['item'][0] = ['bw'=>'47','bwscale'=
 function mwexec($c,$q=false){ $GLOBALS['mwexec_log'][] = $c; if (isset($GLOBALS['mwexec_hook'])) { ($GLOBALS['mwexec_hook'])($c); } return 0; } function mwexec_bg($c){}
 $config["dnshaper"]["queue"][0]["bandwidth"]["item"][0] = ["bw"=>"500","bwscale"=>"Kb"];
 function get_real_interface($if) { return ['wan'=>'igb0','lan'=>'igb1','opt1'=>'igb1.10','opt2'=>'igb1.20','opt3'=>'igb1.30','opt4'=>'igb2','opt5'=>'ovpnc1'][$if] ?? $if; }
+function get_interface_ip($if) { return $if === 'wan' ? '203.0.113.7' : ''; }
+function get_interface_ipv6($if) { return ''; }
 function pfSense_get_interface_stats($r) { $t = microtime(true) - 1794200000;
   $rates = ['igb0'=>[700e6, 12e6], 'igb1'=>[4e6, 500e6], 'igb1.10'=>[1e6, 150e6], 'igb1.20'=>[6e6, 40e6], 'igb1.30'=>[2e6, 20e6], 'ovpnc1'=>[225e6, 0.8e6], 'igb2'=>[0.2e6, 0.1e6]];  // bit/s rein, raus
   return ['inbytes' => $rates[$r][0]/8*$t, 'outbytes' => $rates[$r][1]/8*$t]; }

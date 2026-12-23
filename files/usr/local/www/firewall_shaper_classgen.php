@@ -612,12 +612,13 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 						<option value="codel" <?=$cs['aqm'] == 'codel' ? 'selected' : ''?>>CoDel</option>
 						<option value="droptail" <?=$cs['aqm'] == 'droptail' ? 'selected' : ''?>>Tail Drop</option>
 					</select></td>
-					<td><input class="form-control" type="text" placeholder="<?=h(scg_t('Default'))?>" name="cl_qlimit[<?=h($c)?>]" value="<?=h($cs['qlimit'])?>"></td>
+					<td><input class="form-control" type="text" placeholder="<?=h($cs['aqm'] == 'codel' ? (string)SCG_QLIMIT_CODEL : scg_t('pfSense default (50)'))?>" name="cl_qlimit[<?=h($c)?>]" value="<?=h($cs['qlimit'])?>"></td>
 					<td><small><?=h(scg_t($d['hint']))?></small></td>
 				</tr>
 			<?php endforeach; ?>
 			</tbody>
 		</table>
+		<span class="help-block" style="margin-top:-12px"><?=scg_t('Queue length in packets. Empty: %s for CoDel classes, pfSense default (50) for Tail Drop. With only 50 packets the weights hardly work at high bandwidth (the queues overflow before the scheduler can share), CoDel still keeps the delay short with a long queue. With Tail Drop a long queue means high latency.', (string)SCG_QLIMIT_CODEL)?></span>
 		<label><input type="checkbox" name="ecn" value="1" <?=!empty($s['ecn']) ? 'checked' : ''?>> <?=scg_t('Enable ECN on the queues')?></label>
 	</div>
 </div>
@@ -759,6 +760,9 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 		<br>
 		<label><input type="checkbox" name="inbound" value="1" <?=!empty($s['inbound']) ? 'checked' : ''?>> <?=scg_t('Shape connections started from the internet (port forwards)')?></label>
 		<span class="help-block" style="margin-top:0"><?=scg_t('A port forward (or any connection from the internet to a host in a shaped interface) bypasses the interface rules. Adds one floating match rule per interface on the interfaces with a gateway (direction in, destination = the interface\'s network), which puts these connections into the qDefault queues of the interface.')?></span>
+		<?php $rdrp = scg_rdr_pass_rules(); if ($rdrp): ?>
+		<div class="alert alert-warning" style="margin:0 0 8px;padding:6px 10px"><?=scg_t('These port forwards use "Filter rule association: Pass". pf skips all filter rules for them, so they are never shaped. To shape them, edit the port forward and choose "Add associated filter rule":')?> <?=h(implode(', ', $rdrp))?></div>
+		<?php endif; ?>
 		<label><input type="checkbox" name="latprobe" value="1" <?=!empty($s['latprobe']) ? 'checked' : ''?>> <?=scg_t('Measure latency per interface (Limiter Live)')?></label>
 		<div class="form-inline" style="margin:4px 0 0 20px">
 			<label for="scg_latclass" style="font-weight:normal"><?=scg_t('through the queue')?></label>

@@ -36,12 +36,13 @@ $grp = function() {
 	return $g;
 };
 file_put_contents(SCG_APPLIED, (string)(time() - 1000000));
-check(count($grp()['portfwd'] ?? array()) == 1, 'inbound rule not applied: port forward listed');
+check(count($grp()['portfwd'] ?? array()) == 2, 'inbound rule not applied: port forwards listed');
 $saved = $config['filter']['rule'] ?? null;
 $config['filter']['rule'] = array_merge((array)($saved ?? array()), $ib);
 check(scg_is_applied_inbound(), 'applied inbound rules found in the config');
-check(count($grp()['portfwd'] ?? array()) == 0, 'inbound rule applied before the connection started: not listed');
+$pf = $grp()['portfwd'] ?? array();
+check(count($pf) == 1 && $pf[0]['rdrpass'], 'inbound rule applied before the connection started: not listed, rdr pass still listed');
 file_put_contents(SCG_APPLIED, (string)time());
-check(count($grp()['portfwd'] ?? array()) == 1, 'connection older than the rule: still listed (needs a state reset)');
+check(count($grp()['portfwd'] ?? array()) == 2, 'connection older than the rule: still listed (needs a state reset)');
 if ($saved === null) { unset($config['filter']['rule']); } else { $config['filter']['rule'] = $saved; }
 @unlink(SCG_CONNS_SNAP);

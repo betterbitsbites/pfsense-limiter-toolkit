@@ -10,16 +10,16 @@ running() {
 
 start() {
 	if running; then
-		echo "scg_autorate laeuft bereits"
+		echo "scg_autorate is already running"
 		return 0
 	fi
 	if ! "$PHP" -f "$SCRIPT" enabled; then
-		echo "scg_autorate ist deaktiviert"
+		echo "scg_autorate is disabled"
 		return 0
 	fi
 	# -f: stdin/stdout/stderr nach /dev/null, damit der Aufrufer (Weboberflaeche) nicht haengt
 	/usr/sbin/daemon -f -r -R 5 -P "$PIDF" -t scg_autorate "$PHP" -f "$SCRIPT" run
-	echo "scg_autorate gestartet"
+	echo "scg_autorate started"
 }
 
 stop() {
@@ -30,13 +30,13 @@ stop() {
 	fi
 	rm -f "$PIDF"
 	"$PHP" -f "$SCRIPT" restore
-	echo "scg_autorate gestoppt, Limiter-Bandbreiten wiederhergestellt"
+	echo "scg_autorate stopped, limiter bandwidths restored"
 }
 
 case "$1" in
 	start) start ;;
 	stop) stop ;;
 	restart) stop; start ;;
-	status) if running; then echo "laeuft (PID $(cat "$PIDF"))"; else echo "gestoppt"; exit 1; fi ;;
-	*) echo "Aufruf: $0 {start|stop|restart|status}"; exit 1 ;;
+	status) if running; then echo "running (PID $(cat "$PIDF"))"; else echo "stopped"; exit 1; fi ;;
+	*) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
 esac

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.22
+- **Port forwards in Limiter Live** (issue #40): on pfSense 2.9 the WAN state
+  of a port forward has the interface `all`; it is now matched to the WAN, so
+  unshaped port forwards are listed again. Port forwards with *Filter rule
+  association: Pass* skip all filter rules and are never shaped: they are
+  always listed and marked, and the Class Generator names them.
+- **Queue length** (issue #41): empty now means 1000 packets for CoDel
+  classes (pfSense's 50 made the class weights hardly work at high
+  bandwidth); Tail Drop classes keep 50. Own values stay.
+- **Learned base recovery** (issue #42): short latency spikes of an idle line
+  no longer restart the 5-minute wait; it counts from the last cut or
+  congestion under load.
+- **Small fixes** (issue #43): no csrf-magic JS error in Limiter Live,
+  clearer orphan message, English console texts of the service and installer.
+
 ## 0.7.21
 - **Limiter Live, bypass list without pfSense's own pings** (issue #37): ICMP
   states of pfSense itself (Autorate, latency probes, gateway monitoring) are
@@ -41,15 +56,6 @@
   ones are skipped, dropped from the follow file, logged once per refresh and
   still reported as orphaned in the Class Generator; never created again.
 
-## 0.7.17
-- **Orphaned objects** (issue #35): generated rules, queues and settings
-  entries of interfaces or gateways deleted in pfSense are detected. The
-  Class Generator shows a panel *Orphaned objects* (names and counts) with
-  *Remove orphaned objects*: drops the settings entries and updates the
-  generated objects with the saved settings; queue numbers and tracker IDs
-  of unchanged rules stay. The plan never builds rules for interfaces that no
-  longer exist (also not when gateway rules follow a group).
-
 ## Earlier versions
 
-Versions before 0.7.17 are in the git history (`git log`).
+Versions before 0.7.18 are in the git history (`git log`).

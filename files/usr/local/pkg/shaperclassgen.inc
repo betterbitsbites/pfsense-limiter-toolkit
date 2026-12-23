@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.21');
+define('SCG_VERSION', '0.7.22');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -33,6 +33,12 @@ define('SCG_PFCTL', '/sbin/pfctl');
 define('SCG_APPLIED', '/var/db/scg_applied');
 define('SCG_CONNS_SNAP', '/var/run/scg_conns.json');
 define('SCG_QTAG', '[SCG]');      /* Prefix der Queue-Beschreibung */
+/*
+ * Queue-Laenge fuer CoDel-Klassen ohne eigenen Wert (Issue #41): pfSense nimmt
+ * sonst 50 Plaetze, damit wirken die Gewichte bei hoher Bandbreite kaum.
+ * CoDel haelt die Queue trotzdem kurz. Tail-Drop-Klassen behalten 50.
+ */
+define('SCG_QLIMIT_CODEL', 1000);
 define('SCG_RTAG', 'SCG:');       /* Prefix der Regelbeschreibung bis 0.1.2 */
 define('SCG_RTAG2', 'SCG Pipe ');  /* Prefix ab 0.1.3: zeigt die Limiter-Pipes */
 define('SCG_GW_DEFAULT', '@default');  /* 'follow'-Ziel: Standard-Gateway der pfSense statt einer Gruppe */
@@ -739,6 +745,15 @@ function scg_others_list() {
 /* ------------------------------------------------------------------ */
 /* Einstellungen                                                       */
 /* ------------------------------------------------------------------ */
+
+/* Queue-Laenge einer Klasse: eigener Wert, sonst bei CoDel SCG_QLIMIT_CODEL, sonst '' (pfSense-Standard 50) */
+function scg_class_qlimit($cs) {
+	$q = trim((string)($cs['qlimit'] ?? ''));
+	if ($q !== '') {
+		return $q;
+	}
+	return ($cs['aqm'] ?? 'codel') === 'codel' ? (string)SCG_QLIMIT_CODEL : '';
+}
 
 function scg_default_settings($scheme = 'simple') {
 	$scheme = scg_scheme($scheme);
@@ -1467,7 +1482,7 @@ function scg_build_plan($s, $status = null) {
 						'name' => $gwmode ? scg_qname_gw($dir, $pn, $v['tag'], $cls) : scg_qname($dir, $v['tag'], $cls),
 						'weight' => $w,
 						'aqm' => $cs['aqm'],
-						'qlimit' => $cs['qlimit'],
+						'qlimit' => scg_class_qlimit($cs),
 						'ecn' => $ecn,
 						'description' => SCG_QTAG . " {$v['tag']} {$cls} " . ($dir == 'down' ? 'Download' : 'Upload'),
 					);
@@ -2285,7 +2300,7 @@ function scg_remove_orphans(&$s, &$errors, &$msgs) {
 	if (!scg_apply($s, $errors, $msgs)) {
 		return false;
 	}
-	$msgs[] = scg_t('Orphaned objects removed: %d rules, %d queues, %d settings entries.', $o['rules'], $o['queues'], $o['settings']);
+	$msgs[] = scg_t('Orphaned objects removed (rules: %d, queues: %d, settings entries: %d).', $o['rules'], $o['queues'], $o['settings']);
 	return true;
 }
 
@@ -2820,6 +2835,9 @@ function scg_states_parse($lines) {
 			}
 		} elseif (preg_match('/^\s*rule: .*?label "descr=([^"]*)"/', $l, $m)) {
 			$cur['rule'] = $m[1];
+		} elseif (preg_match('/^\s*rule: rdr /', $l)) {
+			/* Port-Weiterleitung mit "Filter rule association: Pass": pf ueberspringt die Filterregeln */
+			$cur['rdrpass'] = true;
 		}
 	}
 	if ($cur) {
@@ -2837,6 +2855,28 @@ function scg_is_applied_inbound() {
 		}
 	}
 	return false;
+}
+
+/* IPv4-/IPv6-Adresse eines Interfaces ('' wenn keine) */
+function scg_if_ip($if) {
+	return function_exists('get_interface_ip') ? (string)get_interface_ip($if) : '';
+}
+
+function scg_if_ip6($if) {
+	return function_exists('get_interface_ipv6') ? (string)get_interface_ipv6($if) : '';
+}
+
+/* Port-Weiterleitungen mit "Filter rule association: Pass" (rdr pass): pf ueberspringt fuer sie alle Filterregeln */
+function scg_rdr_pass_rules() {
+	$out = array();
+	foreach ((array)scg_cfg_get('nat/rule', array()) as $r) {
+		if (is_array($r) && ($r['associated-rule-id'] ?? '') === 'pass' && !isset($r['disabled'])) {
+			$port = (string)($r['destination']['port'] ?? '');
+			$out[] = trim((string)($r['descr'] ?? '')) !== '' ? trim((string)$r['descr']) :
+				strtoupper((string)($r['interface'] ?? '')) . ($port !== '' ? ' ' . $port : '') . ' -> ' . ($r['target'] ?? '');
+		}
+	}
+	return $out;
 }
 
 /* Adresse ohne Port: "1.2.3.4:443" -> "1.2.3.4", "2001:db8::1[443]" -> "2001:db8::1" */
@@ -2865,8 +2905,24 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 	$states = scg_states_parse($lines);
 	$descr = get_configured_interface_with_descr();
 	$wan = array();
+	$wanip = array();
 	foreach (scg_wan_interfaces() as $if) {
 		$wan[scg_if_real($if)] = $if;
+		foreach (array(scg_if_ip($if), scg_if_ip6($if)) as $ip) {
+			if ($ip !== '') {
+				$wanip[$ip] = scg_if_real($if);
+			}
+		}
+	}
+	/*
+	 * Der WAN-State einer Port-Weiterleitung steht bei pfSense 2.9 auf "all"
+	 * (nicht an das WAN gebunden): Interface ueber die Adresse vor der
+	 * Weiterleitung bestimmen.
+	 */
+	foreach ($states as $i => $s) {
+		if ($s['if'] === 'all' && $s['dir'] === 'in' && $s['lnat'] !== '' && isset($wanip[scg_pf_host($s['lnat'])])) {
+			$states[$i]['if'] = $wanip[scg_pf_host($s['lnat'])];
+		}
 	}
 	$shaped = array();
 	$set = scg_load_settings();
@@ -2924,7 +2980,7 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 			}
 		} elseif (isset($wan[$s['if']]) && $s['dir'] === 'in' && $s['lnat'] !== '') {
 			$pk = $s['right'] . '|' . $s['left'];
-			if ($inbound && isset($inpairif[$pk], $shaped[$inpairif[$pk]]) && !($applied > 0 && $s['age'] > $now - $applied)) {
+			if ($inbound && empty($s['rdrpass']) && isset($inpairif[$pk], $shaped[$inpairif[$pk]]) && !($applied > 0 && $s['age'] > $now - $applied)) {
 				continue;
 			}
 			$grp = 'portfwd';
@@ -2948,7 +3004,7 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 		$rate = isset($pb[$s['id']]) && $s['bytes'] >= $pb[$s['id']] ? ($s['bytes'] - $pb[$s['id']]) * 8 / $dt : null;
 		$list[] = array('grp' => $grp, 'if' => $s['if'], 'ifdescr' => $realdescr[$s['if']] ?? $s['if'], 'proto' => $s['proto'],
 			'client' => $client, 'remote' => $remote, 'age' => $s['age'], 'bytes' => $s['bytes'], 'rate' => $rate,
-			'rule' => $s['rule'], 'ids' => implode(',', $ids));
+			'rule' => $s['rule'], 'rdrpass' => !empty($s['rdrpass']), 'ids' => implode(',', $ids));
 	}
 	@file_put_contents(SCG_CONNS_SNAP, json_encode(array('t' => $now, 'b' => $snap)));
 	usort($list, function ($a, $b) {

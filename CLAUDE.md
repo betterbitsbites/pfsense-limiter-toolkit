@@ -177,10 +177,12 @@ History of changes: `CHANGELOG.md`.
   `/var/run/scg_dn_names.json` (key: mtime of config.xml and
   `/tmp/rules.limiter`, flock so only one process computes; it can take
   seconds); gateway processes call it with `$stale_ok`, the parent refreshes.
-- **Learned base recovery (issue #25):** after `recoverAfter` (300 s) with
-  load < 50 %, no bloat and no cut, a learned base below the configured base
-  moves towards it with time constant `recoverTau` (600 s); like
-  cake-autorate's return to the base rate at low load. `idlemode`
+- **Learned base recovery (issue #25):** `recoverAfter` (300 s) after the
+  last cut, the last bloat under load (≥ 50 %) and the service start, a
+  learned base below the configured base moves towards it with time constant
+  `recoverTau` (600 s) while load < 50 % and no bloat; like cake-autorate's
+  return to the base rate at low load. Bloat at low load and load without
+  bloat only pause it (issue #42: idle spikes must not restart the wait). `idlemode`
   (`scg_ar_idlemode`, issue #26): `learned` (above, idle step 5 % of the gap
   per tick), `base` or `limiter` (limiter bandwidth clamped to min/max), both
   20 % per tick; settings without `idlemode` follow `learnbase`.
@@ -221,6 +223,15 @@ History of changes: `CHANGELOG.md`.
   with `scg_gw_prefill()`; saved settings without `mode` stay `single`
   (issue #31).
 - Package version is printed below the tabs by `scg_tabs()` (issue #27).
+- **Queue length (issue #41):** empty class `qlimit` = `SCG_QLIMIT_CODEL`
+  (1000) for CoDel classes, pfSense default (50) for Tail Drop
+  (`scg_class_qlimit()`); with 50 slots WF2Q+ weights hardly work at high
+  bandwidth.
+- **Port forwards on 2.9 (issue #40):** `pfctl -vvss` shows the WAN state of a
+  port forward on interface `all`; `scg_conn_list()` maps it to the WAN by the
+  address before the forward. `rdr pass` (NAT *Filter rule association: Pass*,
+  state rule line `rule: rdr …`) skips all filter rules: never shaped, always
+  listed (`rdrpass`), Class Generator lists them (`scg_rdr_pass_rules()`).
 - **Follow the default gateway:** `follow` = `SCG_GW_DEFAULT` (`@default`);
   `scg_gw_group_active()` resolves it via `scg_gw_default_active()`
   (defaultgw4 group → active member, gateway not down → it, else the gateway

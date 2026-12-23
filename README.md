@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.21) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.22) for traffic
 shaping with **limiters** (dummynet, WF2Q+):
 
 - **Class Generator**: traffic classes as limiter child queues plus floating
@@ -78,7 +78,9 @@ low 0.2 or your own value).
 - **Local traffic** (`SCG_LOCALNETS`: RFC 1918, ULA, link-local, multicast) is
   never shaped.
 - **Connections from the internet** (port forwards, option, default on) go to
-  qDefault of the target interface.
+  qDefault of the target interface. Port forwards with *Filter rule
+  association: Pass* skip all filter rules and stay unshaped; the Class
+  Generator lists them.
 - **Orphaned objects:** when a shaped interface or gateway is deleted in
   pfSense, the Class Generator offers *Remove orphaned objects*.
 

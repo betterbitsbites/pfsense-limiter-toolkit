@@ -1696,7 +1696,7 @@ class SCGAutorate {
 			'shaper' => $base, 'applied' => null,
 			'achieved' => 0.0, 'lastBytes' => null, 'lastT' => null, 'load' => 0.0,
 			'lastDec' => -1e9, 'state' => 'start', 'cleanSince' => null,
-			'quietSince' => null, 'recT' => null, 'recovering' => false,
+			'quietSince' => null, 'busyAt' => null, 'recT' => null, 'recovering' => false,
 			'learned' => $base, 'hold' => false,
 			'limbw' => scg_ar_pipe_cfg_mbit($pipe) * 1000,
 		);
@@ -2723,19 +2723,23 @@ class SCGAutorate {
 				$x['cleanSince'] = null;
 			}
 			/*
-			 * Rueckkehr zur Basis (Issue #25): Ist die Richtung seit recoverAfter
-			 * ruhig (wenig Last, kein Stau, kein Schnitt), steigt eine gelernte
-			 * Basis unter der eingetragenen Basis langsam wieder dorthin. Ein
-			 * Stau von vor Stunden sagt ueber die freie Leitung nichts mehr; wie
-			 * cake-autorate, das bei wenig Last immer zur Basis zurueckgeht.
+			 * Rueckkehr zur Basis (Issue #25): Gab es seit recoverAfter keinen
+			 * Schnitt und keinen Stau unter Last, steigt eine gelernte Basis unter
+			 * der eingetragenen Basis langsam wieder dorthin. Ein Stau von vor
+			 * Stunden sagt ueber die freie Leitung nichts mehr; wie cake-autorate,
+			 * das bei wenig Last immer zur Basis zurueckgeht. Kurze Latenzspitzen
+			 * bei wenig Last (Issue #42) und Last ohne Stau halten die Rueckkehr
+			 * nur an, sie starten die Wartezeit nicht neu.
 			 */
 			$x['recovering'] = false;
-			if (!$this->bloat && $load < 0.5 && $now - $x['lastDec'] >= $this->recoverAfter) {
-				if ($x['quietSince'] === null) {
-					$x['quietSince'] = $now;
-				}
+			/* nach dem Start erst recoverAfter beobachten */
+			if ($x['busyAt'] === null || ($this->bloat && $load >= 0.5)) {
+				$x['busyAt'] = $now;
+			}
+			$x['quietSince'] = max($x['lastDec'], $x['busyAt']);
+			if (!$this->bloat && $load < 0.5 && $now - $x['quietSince'] >= $this->recoverAfter) {
 				$rb = min($x['max'], floatval($x['base']));
-				if ($now - $x['quietSince'] >= $this->recoverAfter && $x['learned'] < $rb) {
+				if ($x['learned'] < $rb) {
 					$dt = $x['recT'] === null ? 0.0 : max(0.0, min(5.0, $now - $x['recT']));
 					$x['learned'] += ($rb - $x['learned']) * (1 - exp(-$dt / $this->recoverTau));
 					if ($rb - $x['learned'] < 0.005 * $rb) {
@@ -2745,7 +2749,6 @@ class SCGAutorate {
 				}
 				$x['recT'] = $now;
 			} else {
-				$x['quietSince'] = null;
 				$x['recT'] = null;
 			}
 			$x['learned'] = max($x['min'], min($x['max'], $x['learned']));

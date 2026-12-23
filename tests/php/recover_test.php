@@ -34,3 +34,24 @@ $ar->dirs['down']['learned'] = 300000;
 $ar->dirs['down']['lastDec'] = $t0 + 3900;
 rc_run($ar, $pipes, $t0 + 3900, $t0 + 4150);
 check($ar->dirs['down']['learned'] == 300000, 'no recovery within 5 min after a cut');
+
+/* Issue #42: short spikes at low load pause the recovery but do not restart the 5 min */
+$ar->dirs['down']['learned'] = 300000;
+$ar->dirs['down']['lastDec'] = $t0 + 5000;
+$ar->dirs['down']['busyAt'] = -1e9;
+for ($t = $t0 + 5000; $t < $t0 + 5600; $t += 0.5) {
+	$spike = fmod($t - $t0, 120.0) < 1.0;   /* 1 s spike every 2 min, no load */
+	$ar->tick($t, $pipes, array('down' => 0, 'up' => 0));
+	if ($spike) {
+		$ar->bloat = true;
+	}
+}
+$ar->bloat = false;
+check($ar->dirs['down']['learned'] > 300000, sprintf('spikes every 2 min at no load: recovery runs 5 min after the cut (%.0f kbit/s)', $ar->dirs['down']['learned']));
+/* congestion under load restarts the wait */
+$ar->dirs['down']['learned'] = 300000;
+$ar->dirs['down']['busyAt'] = $t0 + 5600;
+rc_run($ar, $pipes, $t0 + 5600, $t0 + 5850);
+check($ar->dirs['down']['learned'] == 300000, 'congestion under load: no recovery for 5 min');
+rc_run($ar, $pipes, $t0 + 5850, $t0 + 6000);
+check($ar->dirs['down']['learned'] > 300000, 'recovery starts 5 min after the congestion under load');

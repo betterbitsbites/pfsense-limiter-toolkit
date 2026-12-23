@@ -35,3 +35,16 @@ check(!$e, 'validation passes: ' . implode(' | ', $e));
 scg_cfg_set(SCG_CFG, '');
 @unlink(dirname(SCG_AR_STATUS) . '/backup.json');
 check(scg_load_settings()['scheme'] == 'simple', 'new installation starts with 4 classes');
+
+/* queue length (issue #41): empty = 1000 for CoDel, pfSense default for Tail Drop, own value kept */
+$s3 = $s2;
+$s3['classes']['qRealtime']['qlimit'] = '';
+$s3['classes']['qInteractive']['qlimit'] = '300';
+$s3['classes']['qBulk']['qlimit'] = '';
+$s3['classes']['qBulk']['aqm'] = 'droptail';
+$ql = array();
+foreach (scg_build_plan($s3)['queues'] as $q) {
+	$ql[preg_replace('/^[DU]_LAN_/', '', $q['name'])] = $q['qlimit'];
+}
+check(($ql['qRealtime'] ?? null) === '1000' && ($ql['qInteractive'] ?? null) === '300' && ($ql['qBulk'] ?? null) === '',
+	'queue length: empty CoDel class 1000, own value kept, empty Tail Drop class = pfSense default');

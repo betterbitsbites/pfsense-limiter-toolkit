@@ -32,6 +32,13 @@ igb0 icmp 203.0.113.7:23456 -> 192.0.2.53:23456       0:0
    age 00:05:00, expires in 00:00:10, 1500:1500 pkts, 126000:126000 bytes, rule 123
    id: eeee000000000009 creatorid: 0000abcd
    rule: pass out route-to inet from 203.0.113.7 to any keep state label "descr=let out anything from firewall host itself" ridentifier 2
+all tcp 10.0.3.21:8080 (203.0.113.7:8080) <- 198.51.100.60:6000       ESTABLISHED:ESTABLISHED
+   age 00:20:00, expires in 23:59:00, 100:90 pkts, 40000:30000 bytes, anchor 1, rule 2
+   id: 1111000000000010 creatorid: 0000abcd
+   rule: rdr on igb0 inet proto tcp from any to 203.0.113.7 port = 8080 ->  port 8080
+igb1.30 tcp 198.51.100.60:6000 -> 10.0.3.21:8080       ESTABLISHED:ESTABLISHED
+   age 00:20:00, expires in 23:59:00, 100:90 pkts, 40000:30000 bytes, anchor 2, rule 111
+   id: 1111000000000011 creatorid: 0000abcd
 igb1.10 tcp 192.0.2.20:443 <- 10.0.2.7:41000       ESTABLISHED:ESTABLISHED
    age 00:00:20, expires in 23:59:59, 10:20 pkts, 500:9000 bytes, rule 301
    id: ffff000000000007 creatorid: 0000abcd
