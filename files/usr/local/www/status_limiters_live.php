@@ -196,7 +196,23 @@ if (isset($_GET['getstats'])) {
 if (isset($_GET['conns'])) {
 	header("Content-Type: application/json");
 	header("Cache-Control: no-store");
-	echo json_encode(scg_conn_list());
+	$r = scg_conn_list();
+	/* Issue #18: "not shaped" split into its parts, counters over the same window */
+	$lc = scg_live_cfg();
+	$ctr = scg_unshaped_counters((array)$lc['down'], (array)$lc['up']);
+	$prevc = json_decode((string)@file_get_contents(SCG_UNSHAPED_SNAP), true);
+	@file_put_contents(SCG_UNSHAPED_SNAP, json_encode(array('t' => $r['t'], 'c' => $ctr)));
+	$r['breakdown'] = null;
+	$cdt = is_array($prevc) ? $r['t'] - (float)($prevc['t'] ?? 0) : 0;
+	if (!empty($r['sums']['ok']) && $cdt > 0.5 && $cdt < 120 && is_array($prevc['c'] ?? null)) {
+		$shaped = array();
+		foreach ((array)$lc['shaped'] as $if => $tag) {
+			$shaped[scg_if_real($if)] = $tag;
+		}
+		$r['breakdown'] = scg_unshaped_breakdown($r['sums'], scg_unshaped_rates($prevc['c'], $ctr, $cdt), $shaped);
+	}
+	unset($r['sums']);
+	echo json_encode($r);
 	exit;
 }
 
@@ -1433,6 +1449,7 @@ events.push(function() {
 				}
 				IFNAME[i.real] = i.descr;
 				var via = (g === 'vpn') ? carriesText(i.real) : (g === 'wan' ? '' : viaText(i.real));
+				if (g === 'shaped') via += bypassText(i.real);
 				body += '<tr class="' + (idle ? 'scg-idle' : '') + '"><td>' + esc(i.descr) + ' <small class="text-muted">' + esc(i.real) + '</small>' + via + '</td><td>' + typ + '</td>' +
 					'<td class="scg-num">' + fmtRate(i.down) + '</td><td class="scg-num">' + fmtRate(i.up) + '</td></tr>';
 			});
@@ -1453,14 +1470,49 @@ events.push(function() {
 			summary = '<tr class="scg-group"><td colspan="4">' + t('Total') + '</td></tr>' +
 				'<tr><td colspan="2"><b>' + t('WAN total') + '</b></td><td class="scg-num"><b>' + fmtRate(wanDown) + '</b></td><td class="scg-num"><b>' + fmtRate(wanUp) + '</b></td></tr>' +
 				'<tr><td colspan="2">' + t('of which via limiters') + '</td><td class="scg-num">' + fmtRate(limDown) + '</td><td class="scg-num">' + fmtRate(limUp) + '</td></tr>' +
-				'<tr><td colspan="2">' + t('not shaped') + ' <small class="text-muted">' + t('(VPN overhead, pfSense itself, local services, interfaces without limiter)') + '</small></td>' +
+				'<tr><td colspan="2">' + t('not shaped') + '</td>' +
 				'<td class="scg-num' + (unDown > 0.1 * wanDown && unDown > 1e6 ? ' scg-hot' : '') + '">' + fmtRate(unDown) + '</td>' +
 				'<td class="scg-num' + (unUp > 0.1 * wanUp && unUp > 1e6 ? ' scg-hot' : '') + '">' + fmtRate(unUp) + '</td></tr>';
 		}
+		summary += breakdownRows(ok);
 		$('#scg_ifaces').html(head + '<div class="table-responsive panel-body">' +
 			'<table class="table table-condensed" style="margin-bottom:0"><thead><tr><th>Interface</th><th>' + t('Type') + '</th>' +
 			'<th class="scg-num">&darr; Download</th><th class="scg-num">&uarr; Upload</th></tr></thead><tbody>' + rows + summary +
 			'</tbody></table></div></div>');
+	}
+
+	/*
+	 * Issue #18: traffic of a shaped interface to the internet that did not go
+	 * through its queues (measured from the pf states over the same window as
+	 * the queue counters). Shown from 1 Mbit/s and 10 % of its internet traffic.
+	 */
+	function bypassMuch(v, tot) { return v >= 1e6 && v > 0.1 * tot; }
+	function bypassText(real) {
+		var b = BREAK && BREAK.bypass ? BREAK.bypass[real] : null;
+		if (!b) return '';
+		var dn = bypassMuch(b.down, b.inet[0]), up = bypassMuch(b.up, b.inet[1]);
+		if (!dn && !up) return '';
+		var old = (b.old[0] || 0) + (b.old[1] || 0);
+		return '<br><small class="text-danger" title="' + esc(t('Connections of this interface to the internet that did not pass its queues in the last seconds (pf state counters minus queue counters). Usually connections started before the last Generate / Update: reset the states of this interface.')) + '">' +
+			t('not through its queues:') + ' &darr; ' + fmtRate(b.down) + ' &uarr; ' + fmtRate(b.up) +
+			(old > 0 ? ' &middot; ' + t('%s in connections older than the last Generate / Update', fmtRate(old)) : '') + '</small>';
+	}
+	function breakdownRows(ok) {
+		var b = ok ? BREAK : null;
+		var parts = [
+			['queues', t('shaped interfaces, past their queues'), t('Connections of shaped interfaces that did not pass their queues, e.g. started before the last Generate / Update (see the interface rows; Reset states helps)')],
+			['portfwd', t('port forwards not shaped'), t('Connections from the internet to port forwards that no limiter shapes (see the list of connections below)')],
+			['vpnover', t('VPN tunnel overhead'), t('Traffic of pfSense\'s VPN client tunnels on the WAN minus the traffic inside the tunnels: encryption, headers, keepalives')],
+			['self', t('pfSense itself'), t('Connections of pfSense itself without VPN tunnels: speed test, updates, DNS, packages')],
+			['other', t('other'), t('Interfaces without limiter, connections to pfSense itself (e.g. VPN servers) and small timing differences between the counters')]
+		];
+		var h = '';
+		parts.forEach(function(p) {
+			var v = b ? b[p[0]] : null;
+			h += '<tr class="text-muted"><td colspan="2" style="padding-left:24px" title="' + esc(p[2]) + '"><small>&#8627; ' + p[1] + '</small></td>' +
+				'<td class="scg-num"><small>' + (v ? fmtRate(v[0]) : '–') + '</small></td><td class="scg-num"><small>' + (v ? fmtRate(v[1]) : '–') + '</small></td></tr>';
+		});
+		return h;
 	}
 
 	/* AJAX-POST mit CSRF-Token von pfSense */
@@ -1519,7 +1571,7 @@ events.push(function() {
 		$('#scg_conns').html(html);
 		applyToggles();
 	}
-	var connTimer = null, ROUTES = {};
+	var connTimer = null, ROUTES = {}, BREAK = null;
 	function pollConns() {
 		clearTimeout(connTimer);
 		/* Auch fuer "ueber welches Gateway" im Panel Interfaces */
@@ -1530,7 +1582,7 @@ events.push(function() {
 			return;
 		}
 		$.ajax({ url: 'status_limiters_live.php', data: { conns: 1 }, dataType: 'json', cache: false })
-			.done(function(d) { ROUTES = d.routes || {}; renderConns(d); if (prev) { renderIfaces(prev); applyToggles(); } })
+			.done(function(d) { ROUTES = d.routes || {}; BREAK = d.breakdown || null; renderConns(d); if (prev) { renderIfaces(prev); applyToggles(); } })
 			.always(function() { connTimer = setTimeout(pollConns, 6000); });
 	}
 	/* "via PIAVPN_AMS 80 % · WAN 20 %" fuer ein Interface; nur wenn Policy-Routing im Spiel ist */

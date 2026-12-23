@@ -4,7 +4,7 @@
 
 ![pfSense Limiter Toolkit: 12,8 ms Ping im Mittel bei 803 Mbit/s Download](docs/images/hero.png)
 
-Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.25) für Traffic
+Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.26) für Traffic
 Shaping mit **Limitern** (dummynet, WF2Q+):
 
 - **Klassen-Generator**: Verkehrsklassen als Child-Queues der Limiter plus
@@ -163,6 +163,10 @@ Latenz und den Autorate-Zustand, mit Graphen über 5 Minuten und 1–48 Stunden.
 - **Reset states** je Interface und **Kill** für Verbindungen, die an den
   Limitern vorbeilaufen können (vor dem letzten *Generate / Update*
   gestartet). Diese Knöpfe brauchen das Recht für den Klassen-Generator.
+- **„Nicht geshapt“ aufgeteilt:** Verbindungen geshapter Interfaces, die nicht
+  durch ihre Queues liefen (beim Interface angezeigt, mit *Reset states*),
+  Port-Weiterleitungen, VPN-Tunnel-Overhead, die pfSense selbst und der Rest.
+  Gemessen aus den Zählern der pf-States im selben Zeitfenster wie die Queues.
 - Lehnt pf die Firewall-Regeln ab (Syntaxfehler, aus dem Toolkit oder einer
   anderen Regel), meldet *Generate / Update* das, und Klassen-Generator und
   Limiter Live zeigen einen roten Hinweis, bis ein späteres Neuladen klappt:

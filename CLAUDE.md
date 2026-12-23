@@ -230,6 +230,15 @@ History of changes: `CHANGELOG.md`.
 - **Address family of fixed-address rules (issue #46):** device and penalty
   rules use `scg_addr_ipproto()` (IPv4 → inet, IPv6 → inet6, alias → inet46);
   an IPv4 source in an inet6 rule makes pf reject the whole ruleset.
+- **"Not shaped" breakdown (issue #18):** `scg_conn_list()` adds `sums`:
+  per-direction state rates (`b0` = from the initiator) of shaped-interface
+  connections leaving through a WAN or tunnel (`inet`, matched to their egress
+  out-state; local traffic left out), `old`, `portfwd`, `self`, `selfvpn`
+  (remote port of an OpenVPN client / WireGuard peer, `scg_vpn_transport_ports`).
+  The `?conns` handler takes `scg_unshaped_counters()` (WAN, tunnels, limiters,
+  queues per tag) over the same window (`/var/run/scg_unshaped.json`);
+  `scg_unshaped_breakdown()`: bypass per interface = `inet` − its queues,
+  VPN overhead = transport − tunnel counters, rest = total − parts.
 - **Rejected ruleset (issue #50):** `scg_filter_load_error()` = newest pfSense
   notice `filter_load` (text HTML-decoded), unless `/var/run/filter_reload_status`
   is newer and ends with "Done". `scg_filter_reload_sync()` returns the notice

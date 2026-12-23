@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.26
+- **"Not shaped" split into its parts** (#18): Limiter Live shows how much
+  traffic of each shaped interface did not pass its queues (with a hint to
+  reset its states), plus port forwards, VPN tunnel overhead, pfSense itself
+  and the rest, measured over the same window as the queue counters.
+
 ## 0.7.25
 - **Rejected firewall rules are reported** (#50): if pf rejects the ruleset
   (pfSense keeps the previous rules), *Generate / Update* shows pfSense's error
@@ -46,17 +52,6 @@ Found by lab tests (dual WAN, VPN, damaged files, edge cases):
 - **Small fixes** (issue #43): no csrf-magic JS error in Limiter Live,
   clearer orphan message, English console texts of the service and installer.
 
-## 0.7.21
-- **Limiter Live, bypass list without pfSense's own pings** (issue #37): ICMP
-  states of pfSense itself (Autorate, latency probes, gateway monitoring) are
-  no longer listed as connections that may bypass the limiters.
-- **Limiter Live, VLAN parent** (issue #38): the counters of the VLANs are
-  subtracted from their parent interface, which no longer shows the VLAN
-  traffic a second time.
-- **pfSense 2.9.2** (issue #39): ready-made package; install with `fetch` and
-  `pkg-static add` of the local file (on 2.9.2 `pkg-static add` cannot verify
-  GitHub's download server).
-
 ## Earlier versions
 
-Versions before 0.7.21 are in the git history (`git log`).
+Versions before 0.7.22 are in the git history (`git log`).

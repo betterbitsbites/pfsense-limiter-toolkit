@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.25');
+define('SCG_VERSION', '0.7.26');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -32,6 +32,7 @@ define('SCG_PFCTL', '/sbin/pfctl');
 /* Zeitpunkt des letzten "Generate / Update": aeltere States haben evtl. keine Queue */
 define('SCG_APPLIED', '/var/db/scg_applied');
 define('SCG_CONNS_SNAP', '/var/run/scg_conns.json');
+define('SCG_UNSHAPED_SNAP', '/var/run/scg_unshaped.json');
 define('SCG_QTAG', '[SCG]');      /* Prefix der Queue-Beschreibung */
 /*
  * Queue-Laenge fuer CoDel-Klassen ohne eigenen Wert (Issue #41): pfSense nimmt
@@ -2893,7 +2894,7 @@ function scg_states_parse($lines) {
 				$out[] = $cur;
 			}
 			$cur = array('if' => $m[1], 'proto' => $m[2], 'dir' => $m[5] === '<-' ? 'in' : 'out', 'left' => $m[3], 'lnat' => $m[4],
-				'right' => $m[6], 'rnat' => $m[7] ?? '', 'state' => $m[8], 'age' => 0, 'bytes' => 0, 'id' => '', 'rule' => '', 'rt' => '');
+				'right' => $m[6], 'rnat' => $m[7] ?? '', 'state' => $m[8], 'age' => 0, 'bytes' => 0, 'b0' => 0, 'b1' => 0, 'id' => '', 'rule' => '', 'rt' => '');
 			continue;
 		}
 		if ($cur === null) {
@@ -2901,7 +2902,10 @@ function scg_states_parse($lines) {
 		}
 		if (preg_match('/age (\d+:\d+:\d+).*?, ([\d]+):([\d]+) bytes/', $l, $m)) {
 			$cur['age'] = scg_pf_dur($m[1]);
-			$cur['bytes'] = (float)$m[2] + (float)$m[3];
+			/* b0 = in the direction the state was created (from its initiator), b1 = back */
+			$cur['b0'] = (float)$m[2];
+			$cur['b1'] = (float)$m[3];
+			$cur['bytes'] = $cur['b0'] + $cur['b1'];
 		} elseif (preg_match('/^\s*id: ([0-9a-f]+) creatorid: ([0-9a-f]+)/', $l, $m)) {
 			$cur['id'] = $m[1] . '/' . $m[2];
 			/* Policy-Routing: "route-to: <Gateway>@<Interface>" */
@@ -2971,6 +2975,116 @@ function scg_pf_host($a) {
  * Rate aus dem Byte-Unterschied zur letzten Abfrage. Liefert
  * array('t', 'applied', 'list' => array(...), 'total' => Anzahl States).
  */
+/* Port of a pf address "1.2.3.4:443" / "[2001:db8::1]:443" / "2001:db8::1[443]" */
+function scg_pf_port($a) {
+	return preg_match('/[:\[](\d+)\]?$/', (string)$a, $m) ? (int)$m[1] : 0;
+}
+
+/*
+ * Remote ports of pfSense's own VPN client tunnels ("udp|1194", "tcp|443"):
+ * OpenVPN clients (server_port) and WireGuard peers (port). Their WAN states
+ * carry the tunnel traffic (issue #18: VPN overhead).
+ */
+function scg_vpn_transport_ports() {
+	$p = array();
+	foreach ((array)scg_cfg_get('openvpn/openvpn-client', array()) as $c) {
+		if (is_array($c) && empty($c['disable']) && ctype_digit((string)($c['server_port'] ?? ''))) {
+			$proto = stripos((string)($c['protocol'] ?? 'UDP'), 'tcp') !== false ? 'tcp' : 'udp';
+			$p[$proto . '|' . (int)$c['server_port']] = true;
+		}
+	}
+	foreach ((array)scg_cfg_get('installedpackages/wireguard/peers/item', array()) as $c) {
+		if (is_array($c) && ($c['enabled'] ?? 'yes') !== 'no' && ctype_digit((string)($c['port'] ?? ''))) {
+			$p['udp|' . (int)$c['port']] = true;
+		}
+	}
+	return $p;
+}
+
+/*
+ * Issue #18: split "not shaped" (WAN total minus the limiters). $sums from
+ * scg_conn_list(), $c = rates in bit/s over the same window: 'wan', 'lim',
+ * 'vpn' (tunnel interfaces) as array(down, up), 'queues' => tag => array(down, up),
+ * $shaped = real interface => tag. Returns array(down, up) per part and
+ * 'bypass' per real interface.
+ */
+function scg_unshaped_breakdown($sums, $c, $shaped) {
+	$z = array(0, 0);
+	$sub = function ($a, $b) {
+		return array(max(0, $a[0] - $b[0]), max(0, $a[1] - $b[1]));
+	};
+	$res = array('total' => $sub($c['wan'] ?? $z, $c['lim'] ?? $z), 'bypass' => array());
+	$old = (array)($sums['old'] ?? array());
+	$by = $z;
+	foreach ((array)($sums['inet'] ?? array()) as $real => $r) {
+		$tag = $shaped[$real] ?? null;
+		if ($tag === null) {
+			continue;
+		}
+		$b = $sub(array((float)$r[0], (float)$r[1]), $c['queues'][$tag] ?? $z);
+		$res['bypass'][$real] = array('down' => $b[0], 'up' => $b[1], 'inet' => array((float)$r[0], (float)$r[1]),
+			'old' => array_map('floatval', (array)($old[$real] ?? $z)));
+		$by = array($by[0] + $b[0], $by[1] + $b[1]);
+	}
+	$res['bypass'] = (object)$res['bypass'];
+	$res['queues'] = $by;
+	$res['portfwd'] = array_map('floatval', (array)($sums['portfwd'] ?? $z));
+	$res['vpnover'] = $sub((array)($sums['selfvpn'] ?? $z), $c['vpn'] ?? $z);
+	$res['self'] = $sub((array)($sums['self'] ?? $z), (array)($sums['selfvpn'] ?? $z));
+	$known = array(0, 0);
+	foreach (array('queues', 'portfwd', 'vpnover', 'self') as $k) {
+		$known = array($known[0] + $res[$k][0], $known[1] + $res[$k][1]);
+	}
+	$res['other'] = $sub($res['total'], $known);
+	return $res;
+}
+
+/*
+ * Byte counters for the breakdown (issue #18): WAN and VPN tunnel interfaces
+ * array(in, out), limiters array(down, up) for the names in $down / $up,
+ * queues per tag array(down, up) from the names [DU]<n>_<tag>_<class>.
+ */
+function scg_unshaped_counters($down, $up, $snap = null, $ifs = null) {
+	$snap = $snap ?? scg_dn_snapshot();
+	$ifs = $ifs ?? scg_if_counters();
+	$c = array('wan' => array(0, 0), 'vpn' => array(0, 0), 'lim' => array(0, 0), 'queues' => array());
+	foreach ($ifs as $i) {
+		if (($i['kind'] ?? '') === 'wan' || ($i['kind'] ?? '') === 'vpn') {
+			$k = $i['kind'];
+			$c[$k] = array($c[$k][0] + (float)$i['in'], $c[$k][1] + (float)$i['out']);
+		}
+	}
+	foreach ((array)($snap['pipes'] ?? array()) as $p) {
+		if (isset($down[$p['name']])) {
+			$c['lim'][0] += (float)$p['bytes'];
+		} elseif (isset($up[$p['name']])) {
+			$c['lim'][1] += (float)$p['bytes'];
+		}
+		foreach ((array)($p['queues'] ?? array()) as $q) {
+			if (preg_match('/^([DU])\d*_([A-Za-z0-9]+)_/', (string)$q['name'], $m)) {
+				$c['queues'][$m[2]] = $c['queues'][$m[2]] ?? array(0, 0);
+				$c['queues'][$m[2]][$m[1] === 'D' ? 0 : 1] += (float)$q['bytes'];
+			}
+		}
+	}
+	return $c;
+}
+
+/* Rates (bit/s) between two scg_unshaped_counters() results */
+function scg_unshaped_rates($a, $b, $dt) {
+	$d = function ($x, $y) use ($dt) {
+		return array(max(0, ((float)$y[0] - (float)$x[0]) * 8 / $dt), max(0, ((float)$y[1] - (float)$x[1]) * 8 / $dt));
+	};
+	$r = array('queues' => array());
+	foreach (array('wan', 'vpn', 'lim') as $k) {
+		$r[$k] = $d($a[$k] ?? array(0, 0), $b[$k] ?? array(0, 0));
+	}
+	foreach ((array)($b['queues'] ?? array()) as $tag => $v) {
+		$r['queues'][$tag] = $d($a['queues'][$tag] ?? $v, $v);
+	}
+	return $r;
+}
+
 function scg_conn_list($lines = null, $now = null, $limit = 40) {
 	$now = $now ?? microtime(true);
 	if ($lines === null) {
@@ -2981,6 +3095,14 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 	$descr = get_configured_interface_with_descr();
 	$wan = array();
 	$wanip = array();
+	$vpnreal = array();
+	foreach (array_keys($descr) as $if) {
+		$r = scg_if_real($if);
+		if (scg_if_is_tunnel($r)) {
+			$vpnreal[$r] = true;
+		}
+	}
+	$vpnports = scg_vpn_transport_ports();
 	foreach (scg_wan_interfaces() as $if) {
 		$wan[scg_if_real($if)] = $if;
 		foreach (array(scg_if_ip($if), scg_if_ip6($if)) as $ip) {
@@ -3014,6 +3136,33 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 	$prev = json_decode((string)@file_get_contents(SCG_CONNS_SNAP), true);
 	$dt = is_array($prev) ? $now - ($prev['t'] ?? 0) : 0;
 	$pb = (is_array($prev) && $dt > 0 && $dt < 120) ? ($prev['b'] ?? array()) : array();
+	$pd = (is_array($prev) && $dt > 0 && $dt < 120) ? ($prev['d'] ?? array()) : array();
+	/*
+	 * Issue #18: rates by direction (bit/s) for the "not shaped" breakdown.
+	 * inet = connections of shaped interfaces that leave through a WAN or VPN
+	 * tunnel (no local traffic), old = those started before the last apply,
+	 * portfwd, self = pfSense itself, selfvpn = of which VPN tunnel transport.
+	 */
+	$sums = array('ok' => !empty($pd), 'dt' => $dt, 'inet' => array(), 'old' => array(), 'portfwd' => array(0, 0), 'self' => array(0, 0), 'selfvpn' => array(0, 0));
+	$egress = array();
+	foreach ($states as $s) {
+		if ($s['dir'] === 'out' && (isset($wan[$s['if']]) || isset($vpnreal[$s['if']]))) {
+			$egress[($s['lnat'] !== '' ? $s['lnat'] : $s['left']) . '|' . $s['right']] = true;
+		}
+	}
+	$drate = function ($s) use ($pd, $dt) {
+		$p = $pd[$s['id']] ?? null;
+		if (!is_array($p) || count($p) != 2 || $s['b0'] < $p[0] || $s['b1'] < $p[1]) {
+			return null;
+		}
+		return array(($s['b0'] - $p[0]) * 8 / $dt, ($s['b1'] - $p[1]) * 8 / $dt);
+	};
+	$sadd = function (&$a, $r, $initiatorUp) {
+		/* array(download, upload) */
+		$a[0] = ($a[0] ?? 0) + ($initiatorUp ? $r[1] : $r[0]);
+		$a[1] = ($a[1] ?? 0) + ($initiatorUp ? $r[0] : $r[1]);
+	};
+	$sd = array();
 	/* Gegenstuecke: NAT-State am WAN zur LAN-Seite, Innen-State zur Port-Weiterleitung */
 	$natpair = array();
 	$inpair = array();
@@ -3037,6 +3186,21 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 			continue;
 		}
 		$snap[$s['id']] = $s['bytes'];
+		$sd[$s['id']] = array($s['b0'], $s['b1']);
+		$r2 = $drate($s);
+		if ($r2 !== null) {
+			if (isset($shaped[$s['if']]) && $s['dir'] === 'in' && isset($egress[$s['right'] . '|' . $s['left']])) {
+				$sadd($sums['inet'][$s['if']], $r2, true);
+				if ($applied > 0 && $s['age'] > $now - $applied) {
+					$sadd($sums['old'][$s['if']], $r2, true);
+				}
+			} elseif (isset($wan[$s['if']]) && $s['dir'] === 'out' && $s['lnat'] === '' && !in_array($s['proto'], array('icmp', 'icmp6', 'ipv6-icmp'), true)) {
+				$sadd($sums['self'], $r2, true);
+				if (isset($vpnports[$s['proto'] . '|' . scg_pf_port($s['right'])])) {
+					$sadd($sums['selfvpn'], $r2, true);
+				}
+			}
+		}
 		if ($s['dir'] === 'in' && !isset($wan[$s['if']]) && isset($pb[$s['id']]) && $s['bytes'] > $pb[$s['id']]) {
 			$via = $s['rt'] !== '' ? $s['rt'] : '';
 			$routes[$s['if']][$via] = ($routes[$s['if']][$via] ?? 0) + ($s['bytes'] - $pb[$s['id']]) * 8 / $dt;
@@ -3059,6 +3223,9 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 				continue;
 			}
 			$grp = 'portfwd';
+			if ($r2 !== null) {
+				$sadd($sums['portfwd'], $r2, false);
+			}
 			$client = $s['left'];
 			$remote = $s['right'];
 			if (isset($inpair[$s['right'] . '|' . $s['left']])) {
@@ -3081,7 +3248,7 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 			'client' => $client, 'remote' => $remote, 'age' => $s['age'], 'bytes' => $s['bytes'], 'rate' => $rate,
 			'rule' => $s['rule'], 'rdrpass' => !empty($s['rdrpass']), 'ids' => implode(',', $ids));
 	}
-	@file_put_contents(SCG_CONNS_SNAP, json_encode(array('t' => $now, 'b' => $snap)));
+	@file_put_contents(SCG_CONNS_SNAP, json_encode(array('t' => $now, 'b' => $snap, 'd' => $sd)));
 	usort($list, function ($a, $b) {
 		$ra = $a['rate'] ?? -1;
 		$rb = $b['rate'] ?? -1;
@@ -3095,7 +3262,9 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 			$rout[$if][] = array($via, $via === '' ? '' : ($realdescr[$via] ?? $via), round($rate));
 		}
 	}
-	return array('t' => $now, 'applied' => $applied, 'total' => count($states), 'list' => array_slice($list, 0, $limit), 'routes' => (object)$rout);
+	$sums['inet'] = (object)$sums['inet'];
+	$sums['old'] = (object)$sums['old'];
+	return array('t' => $now, 'applied' => $applied, 'total' => count($states), 'list' => array_slice($list, 0, $limit), 'routes' => (object)$rout, 'sums' => $sums);
 }
 
 /* States anhand ihrer IDs ("id/creatorid", kommagetrennt) beenden; liefert die Anzahl */
