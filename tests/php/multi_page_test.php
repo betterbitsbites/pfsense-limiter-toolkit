@@ -66,7 +66,7 @@ mainstatus(array('GW_WAN' => gwproc('GW_WAN', 'control', 640000, 18500, 600000, 
 	'GW_LTE' => gwproc('GW_LTE', 'sleeping', 20000, 5000, 20000, 5000)));
 $out = render();
 check(!preg_match('/PHP (Fatal|Warning|Notice|Deprecated)/', $out), 'gateway mode with multi status renders without PHP errors');
-check(strpos($out, 'Queues per gateway: 1 gateway controlled') !== false && strpos($out, 'Active gateway') === false, 'status line: number of controlled gateways instead of the active gateway');
+check(strpos($out, 'Queues per gateway: 2 Autorate processes, 1 of them controlling (carrying traffic)') !== false && strpos($out, 'Active gateway') === false, 'status line: number of controlled gateways instead of the active gateway');
 check(state_of($out, 'GW_WAN') === array('success', 'controlling'), 'GW_WAN: green "controlling"');
 check(state_of($out, 'GW_LTE') === array('default', 'pings sleeping'), 'GW_LTE: "pings sleeping"');
 check(strpos($out, '>standby<') === false && strpos($out, '>active<') === false, 'no active / standby labels');
@@ -86,7 +86,7 @@ check(strpos($out, 'Current selection for GW_LTE') !== false && strpos($out, '19
 mainstatus(array('GW_WAN' => gwproc('GW_WAN', 'paused', 640000, 18500, 600000, 17000), 'GW_LTE' => gwproc('GW_LTE', 'idle', 20000, 5000, 20000, 5000)));
 $out = render($nocap);
 check(state_of($out, 'GW_WAN') === array('warning', 'paused') && state_of($out, 'GW_LTE') === array('default', 'idle'), 'states "paused" and "idle"');
-check(strpos($out, 'Queues per gateway: 0 gateways controlled') !== false, 'status line counts only controlling gateways');
+check(strpos($out, 'Queues per gateway: 2 Autorate processes, 0 of them controlling (carrying traffic)') !== false, 'status line counts only controlling gateways');
 mainstatus(array('GW_WAN' => gwproc('GW_WAN', 'control', 640000, 18500, 600000, 17000)));
 $out = render();
 check(state_of($out, 'GW_LTE') === array('default', 'off'), 'no process for GW_LTE: "off"');
@@ -99,7 +99,7 @@ check(strpos($out, 'limiters controlled with GW_WAN') !== false, 'shared pair: "
 /* German */
 mainstatus(array('GW_WAN' => gwproc('GW_WAN', 'control', 640000, 18500, 600000, 17000), 'GW_LTE' => gwproc('GW_LTE', 'down', 20000, 5000, 20000, 5000)));
 $out = render($nocap, array(), 'de_DE');
-check(strpos($out, 'Queues pro Gateway: 1 Gateway geregelt') !== false && state_of($out, 'GW_WAN') === array('success', 'regelt')
+check(strpos($out, 'Queues pro Gateway: 2 Autorate-Prozesse, davon 1 regelnd (mit Verkehr)') !== false && state_of($out, 'GW_WAN') === array('success', 'regelt')
 	&& strpos($out, 'Aktuelle Auswahl für GW_LTE') !== false, 'German texts');
 
 /* Old service without "multi": active / standby as before */

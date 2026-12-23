@@ -86,7 +86,7 @@ check(!has($e, 'limiter selected'), 'gateway mode: interface rows without limite
 $s['mode'] = 'single';
 $e = array();
 scg_validate($s, $e);
-check(has($e, 'No valid download limiter selected for lan'), 'single mode: interface limiters still required');
+check(has($e, 'No valid download limiter selected for LAN'), 'single mode: interface limiters still required');
 
 /* Form parsing */
 $post = array('gw_down' => array('GW_WAN' => 'LimDown', 'GW_LTE' => 'Backup_Down', 'GW_VPN' => 'follow:GRP_FAILOVER'),

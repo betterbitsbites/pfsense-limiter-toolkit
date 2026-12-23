@@ -27,6 +27,7 @@ function im_mk($mode, $lname) {
 }
 function im_run($ar, $secs) {
 	for ($t = 1000.0; $t < 1000.0 + $secs; $t += 0.5) {
+		$ar->onRtt('192.0.2.1', 20, $t);
 		$ar->tick($t, array(3 => array('bw' => 1, 'bytes' => 0)), array('down' => 0, 'up' => 0));
 	}
 	return $ar->dirs['down']['shaper'];

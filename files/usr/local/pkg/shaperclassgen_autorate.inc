@@ -45,6 +45,7 @@ define('SCG_AR_TS_COUNT', 4);              /* so viele Reflektoren gleichzeitig 
 define('SCG_AR_TS_PROBE', 100);            /* so viele Kandidaten je Auswahl testen */
 define('SCG_AR_TS_DAY', 86400000);         /* ms je Tag: Timestamps laufen um Mitternacht UTC ueber */
 define('SCG_AR_TIMEOUT_MS', 4000);  /* Ping ohne Antwort nach dieser Zeit = Verlust (Upload-Stau erreicht ueber 2 s) */
+define('SCG_AR_BLIND', 5);         /* s ohne Antwort eines Regel-Ziels: blind, Limits nicht anheben und nichts lernen */
 define('SCG_AR_DIR_HOLD', 10);      /* s: letzte bekannte Stau-Richtung gilt weiter, wenn Timestamp-Antworten fehlen */
 
 /* ------------------------------------------------------------------ */
@@ -481,6 +482,7 @@ function scg_ar_state_texts() {
 		'failover' => 'paused (backup line active, no backup values)',
 		'gw_off' => 'not controlled on this gateway',
 		'gw_down' => 'gateway down, limit at base',
+		'no_answer' => 'no ping answers, limit at the idle value',
 	);
 	foreach ($t as $k => $v) {
 		$t[$k] = scg_t($v);
@@ -1061,7 +1063,7 @@ class SCGPingerSocket {
 	 */
 	function __construct($bind = null) {
 		if (!function_exists('socket_create')) {
-			$this->err = 'PHP-Erweiterung sockets fehlt';
+			$this->err = 'PHP extension sockets missing';
 			return;
 		}
 		$this->sock = $this->open($bind);
@@ -1366,7 +1368,7 @@ class SCGPingerProc {
 		}
 		$this->ok = count($this->procs) > 0;
 		if (!$this->ok) {
-			$this->err = 'ping konnte nicht gestartet werden';
+			$this->err = 'ping could not be started';
 		}
 	}
 
@@ -1519,6 +1521,9 @@ class SCGAutorate {
 	public $owdMed = null;          /* Median ueber die Reflektoren im letzten Takt: array(hin, zurueck) */
 	public $lastDir = null;         /* letzte aus Timestamps bestimmte Richtung: array(t, array('up','down')) */
 	public $dirHeld = false;        /* bloatDir stammt aus lastDir (Antworten fehlten) */
+	public $lastCtl = null;         /* Zeit der letzten Antwort eines Regel-Ziels */
+	public $firstTick = null;
+	public $blind = false;          /* seit SCG_AR_BLIND s keine Antwort: ohne Messung nicht anheben, nicht lernen */
 	public $cuts = array();         /* letzte Absenkungen (Diagnose) */
 	public $pcount = array();       /* Zaehler je Ziel vom Pinger */
 	public $sendErr = array();      /* Sendefehler vom Pinger: errno => Anzahl */
@@ -1903,6 +1908,7 @@ class SCGAutorate {
 			$e = array(true, $du >= $thr / 2 && $share >= 0.25, $dd >= $thr / 2 && $share <= 0.75, true);
 		}
 		$this->window[] = $e;
+		$this->lastCtl = $now;
 		if (count($this->window) > $this->winsize) {
 			array_shift($this->window);
 		}
@@ -2467,6 +2473,15 @@ class SCGAutorate {
 			$this->bloatSince = null;
 			$this->idleBloatSince = null;
 		}
+		/*
+		 * Keine Antwort eines Regel-Ziels (alle Ziele weg, ICMP gesperrt): Ohne
+		 * Messung kein Stau erkennbar. Nicht anheben und nichts lernen, sonst
+		 * steigt das Limit unter Last bis zum Maximum und die gelernte Basis mit.
+		 */
+		if ($this->firstTick === null) {
+			$this->firstTick = $now;
+		}
+		$this->blind = !$this->paused && !$this->sleeping && ($now - ($this->lastCtl ?? $this->firstTick)) > SCG_AR_BLIND;
 		$n = $nd = $nu = $ndn = 0;
 		foreach ($this->window as $e) {
 			if (!$e[0]) {
@@ -2692,7 +2707,7 @@ class SCGAutorate {
 				} else {
 					$x['state'] = ($this->idle) ? 'bloat_idle' : 'bloat_lowload';
 				}
-			} elseif ($load >= 0.75) {
+			} elseif ($load >= 0.75 && !$this->blind) {
 				if ($now - $x['lastDec'] >= $this->incHold) {
 					$new = min($x['max'], $x['shaper'] * (1 + $inc));
 					$x['state'] = $new > $x['shaper'] ? 'increase' : 'max';
@@ -2701,8 +2716,9 @@ class SCGAutorate {
 				}
 			} else {
 				/* schnelle Rueckkehr (Issue #26): ~20 % der Luecke je Takt, wenige Sekunden wie cake-autorate */
+				/* ohne Ping-Antworten (blind) auch unter Last nur dorthin, nie hoeher */
 				$new = $x['shaper'] + ($this->idleTarget($x) - $x['shaper']) * (scg_ar_idlemode($this->cfg) === 'learned' ? 0.05 : 0.2);
-				$x['state'] = 'idle';
+				$x['state'] = $this->blind ? 'no_answer' : 'idle';
 			}
 			$x['shaper'] = max($x['min'], min($x['max'], $new));
 
@@ -2712,7 +2728,7 @@ class SCGAutorate {
 			 * aktuellen Limit an. So startet der naechste Upload/Download dort,
 			 * wo die Leitung zuletzt sicher lief.
 			 */
-			if (!$this->bloat && $load >= 0.75) {
+			if (!$this->bloat && !$this->blind && $load >= 0.75) {
 				if ($x['cleanSince'] === null) {
 					$x['cleanSince'] = $now;
 				}
@@ -2804,7 +2820,7 @@ class SCGAutorate {
 			/* Modus "gateway" (0.7.0) */
 			'gwmode' => $this->gwmode, 'gwactive' => $this->gw['name'] ?? null, 'gwpair' => $this->gw['pair'] ?? null,
 			'gwdescr' => $this->gw['descr'] ?? null, 'gwsince' => $this->gw['since'] ?? null, 'gwenable' => $this->gw['enable'] ?? null,
-			'gwcap' => $this->gwcap, 'sleeping' => $this->sleeping,
+			'gwcap' => $this->gwcap, 'sleeping' => $this->sleeping, 'blind' => $this->blind,
 			'gwlearned' => (object)$this->gwLearnedNow(),
 			/* Ein Prozess je Gateway (Issue #22) */
 			'gw' => $this->gw['name'] ?? null, 'gws' => $this->gwList, 'gwstate' => $this->gwstate,
@@ -3423,13 +3439,47 @@ function scg_ar_long_read($since, $gw = null) {
 		return $out;
 	}
 	while (($l = fgets($fh)) !== false) {
-		$r = json_decode($l, true);
-		if (is_array($r) && isset($r['t']) && $r['t'] >= $since) {
+		$r = scg_ar_long_row(json_decode($l, true));
+		if ($r !== null && $r['t'] >= $since) {
 			$out[] = $r;
 		}
 	}
 	fclose($fh);
 	return $out;
+}
+
+/*
+ * Eine Zeile des Minutenverlaufs pruefen: kaputte Zeilen (abgebrochenes
+ * Schreiben, falsche Typen) werden verworfen bzw. um ungueltige Teile
+ * gekuerzt, damit der Graph nicht an einer einzigen Zeile scheitert.
+ */
+function scg_ar_long_row($r) {
+	if (!is_array($r) || !isset($r['t']) || !is_numeric($r['t'])) {
+		return null;
+	}
+	$num = function ($v, $null_ok) {
+		return ($null_ok && $v === null) || is_int($v) || is_float($v);
+	};
+	$r['t'] = (int)$r['t'];
+	if (isset($r['l'])) {
+		$l = $r['l'];
+		$ok = is_array($l) && count($l) >= 7 && $num($l[4] ?? null, false) && $num($l[5] ?? null, false);
+		foreach (array(0, 1, 2, 3, 6) as $i) {
+			$ok = $ok && $num($l[$i] ?? null, true);
+		}
+		if (!$ok) {
+			unset($r['l']);
+		}
+	}
+	foreach (array('d', 'u') as $k) {
+		if (isset($r[$k]) && !(is_array($r[$k]) && count($r[$k]) >= 3 && $num($r[$k][0] ?? null, false) && $num($r[$k][1] ?? null, false) && $num($r[$k][2] ?? null, false))) {
+			unset($r[$k]);
+		}
+	}
+	if (isset($r['mx']) && !is_array($r['mx'])) {
+		unset($r['mx']);
+	}
+	return $r;
 }
 
 /*
@@ -4222,7 +4272,14 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 			/* Gateway down und ohne Verkehr: Limits auf der Basis */
 			$ar->holdBase = $child && $ar->gwstate === 'down';
 			$t0 = hrtime(true);
-			foreach ($ar->tick($now, $pipes, $ifbytes) as $num => $kbit) {
+			$wasBlind = $ar->blind;
+			$bwset = $ar->tick($now, $pipes, $ifbytes);
+			if ($ar->blind !== $wasBlind) {
+				syslog(LOG_WARNING, 'ShaperClassGen Autorate' . ($gwname !== null ? " ({$gwname})" : '') . ': ' .
+					($ar->blind ? 'no answers from any ping target for ' . SCG_AR_BLIND . ' s, limits go to the idle value and are not raised until answers return'
+						: 'ping targets answer again, control resumed'));
+			}
+			foreach ($bwset as $num => $kbit) {
 				if (scg_ar_set_bw($num, $kbit) && $dn_cache !== null) {
 					/* zwischengespeicherte Werte nachfuehren, sonst saehe die naechste Runde einen "Reset" */
 					foreach (array(0, 1) as $ci) {

@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.23) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.24) for traffic
 shaping with **limiters** (dummynet, WF2Q+):
 
 - **Class Generator**: traffic classes as limiter child queues plus floating
@@ -137,6 +137,9 @@ the saved configuration is not changed.
   for your country.
 - When the line is quiet the limit returns to the learned base, the base or
   the limiter bandwidth (selectable).
+- If no ping target answers for 5 s (e.g. ICMP blocked), Autorate cannot
+  measure: limits go to that quiet-line value and are not raised under load
+  until answers return (log entry, label in Limiter Live).
 - One process per gateway with its own values and history. Gateways marked
   *Limited data volume* are pinged rarely and not at all while idle.
 - Service: `/usr/local/etc/rc.d/scg_autorate.sh start|stop|restart|status`.

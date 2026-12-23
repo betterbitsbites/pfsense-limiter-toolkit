@@ -313,7 +313,7 @@ function dir_rows($d, $label, $a, $pipes) {
 		<?php if ($status): ?>
 			&nbsp;&middot;&nbsp; Pinger: <?=h($status['mode'])?><?=$status['err'] ? ' <small class="text-muted">(' . h($status['err']) . ')</small>' : ''?>
 			<?php if ($multi): ?>
-				&nbsp;&middot;&nbsp; <b><?=$ncontrol == 1 ? scg_t('Queues per gateway: 1 gateway controlled') : h(scg_t('Queues per gateway: %d gateways controlled', $ncontrol))?></b>
+				&nbsp;&middot;&nbsp; <b><?=h(scg_t('Queues per gateway: %d Autorate processes, %d of them controlling (carrying traffic)', count($gwst), $ncontrol))?></b>
 				<?php if (is_string($status['primary'] ?? null) && $status['primary'] !== ''): ?><small class="text-muted">(<?=h(scg_t('default route via %s', $status['primary']))?>)</small><?php endif; ?>
 			<?php else: ?>
 			<?php foreach ((array)($status['dirs'] ?? array()) as $d => $x): ?>

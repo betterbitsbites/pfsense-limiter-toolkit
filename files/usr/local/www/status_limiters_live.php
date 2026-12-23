@@ -277,7 +277,7 @@ if ($aqmmsg) {
 	<form method="post" action="status_limiters_live.php" style="margin:0">
 		<?=scg_t('<b>AQM (CoDel) is not active on <span id="scg_aqmcount">0</span> queues.</b> The kernel rejects AQM while a limiter carries traffic ("config_aqm: flowset busy"), so queues changed during operation run as tail drop with a full-length queue and much higher latency. Re-creating the affected limiters attaches the queues to a fresh scheduler; traffic through them is interrupted for a moment.')?>
 		<input type="hidden" name="act" value="recreate">
-		<button type="submit" class="btn btn-sm btn-warning" style="margin-left:8px"><i class="fa-solid fa-rotate"></i> <?=scg_t('Re-create limiters')?></button>
+		<?php if ($scg_may_change): ?><button type="submit" class="btn btn-sm btn-warning" style="margin-left:8px"><?php else: ?><button type="button" class="btn btn-sm btn-default" disabled style="margin-left:8px" title="<?=htmlspecialchars(scg_t('Not allowed: this needs the privilege for Firewall > Shaper Class Generator.'))?>"><?php endif; ?><i class="fa-solid fa-rotate"></i> <?=scg_t('Re-create limiters')?></button>
 	</form>
 </div>
 <?php
@@ -287,7 +287,7 @@ if ($expire !== null && $expire !== 0) {
 	<form method="post" action="status_limiters_live.php" style="margin:0">
 		<?=scg_t('<b>Counters are unstable.</b> dummynet deletes a queue as soon as it is briefly empty (<code>net.inet.ip.dummynet.expire=%d</code>) and resets its counters. Queue rates jump as a result; limiter totals are not affected. With <code>expire=0</code> empty queues are kept. This does not change shaping and costs little memory (for limiters with a mask, one entry per address stays until the next reload).', intval($expire))?>
 		<input type="hidden" name="act" value="fixexpire">
-		<button type="submit" class="btn btn-sm btn-warning" style="margin-left:8px"><i class="fa-solid fa-wrench"></i> <?=scg_t('Set expire=0')?></button>
+		<?php if ($scg_may_change): ?><button type="submit" class="btn btn-sm btn-warning" style="margin-left:8px"><?php else: ?><button type="button" class="btn btn-sm btn-default" disabled style="margin-left:8px" title="<?=htmlspecialchars(scg_t('Not allowed: this needs the privilege for Firewall > Shaper Class Generator.'))?>"><?php endif; ?><i class="fa-solid fa-wrench"></i> <?=scg_t('Set expire=0')?></button>
 	</form>
 </div>
 <?php
@@ -459,6 +459,7 @@ events.push(function() {
 
 	var CLASS_ORDER = ['qControl', 'qACK', 'qRealtime', 'qVoIP', 'qGames', 'qInteractive', 'qOthersHigh', 'qDefault', 'qOthersLow', 'qBulk', 'qP2P'];
 	var CFG = <?=json_encode($scg_cfg)?>;
+	var MAYCHANGE = <?=json_encode((bool)$scg_may_change)?>;
 	var FACTORS = CFG.factors, SHAPED = CFG.shaped, DOWNPIPES = CFG.down, UPPIPES = CFG.up, EW = CFG.ew;
 	var LANG_AT_LOAD = CFG.lang;
 	/* Konfiguration aus jeder Abfrage uebernehmen; nur ein Sprachwechsel braucht Neuladen */
@@ -890,7 +891,7 @@ events.push(function() {
 		var bd = a.bloatdir;
 		var dirTxt = bd ? (bd.up && bd.down ? t('both directions') : (bd.up ? 'Upload' : (bd.down ? 'Download' : t('direction unclear')))) : '';
 		var title = t('Latency') + gwHead() + ' ' + (a.paused ? '<span class="label label-info">' + t('Speed test running &ndash; Autorate paused') + '</span>' :
-			(a.bloat ? '<span class="label label-danger">' + t('Congestion detected') + (dirTxt ? ': ' + dirTxt + (a.dirheld ? ' (' + t('held') + ')' : '') : '') + '</span>' : '<span class="label label-success">' + t('Line clear') + '</span>')) +
+			(a.blind ? '<span class="label label-warning" title="' + t('No ping target answers. Without measurements Autorate cannot detect congestion: the limits stay at the value for a quiet line and are not raised under load.') + '">' + t('No ping answers &ndash; limits not raised') + '</span>' : a.bloat ? '<span class="label label-danger">' + t('Congestion detected') + (dirTxt ? ': ' + dirTxt + (a.dirheld ? ' (' + t('held') + ')' : '') : '') + '</span>' : '<span class="label label-success">' + t('Line clear') + '</span>')) +
 			' <small>Pinger ' + esc(a.mode) + (a.pingmode === 'ts' ? ' &middot; ' + (tsUse ? t('ICMP timestamp') : t('ICMP timestamp: no reflector answers, echo in use')) : '') +
 			' &middot; ' + t('Threshold') + ' +' + a.threshold + ' ms' + (a.control ? '' : ' &middot; ' + t('measuring only, Autorate control is off')) + '</small>';
 		$('#scg_latency').html('<div class="panel panel-default" data-scg-sec="latency"><div class="panel-heading"><h2 class="panel-title">' + title + '</h2></div><div class="panel-body">' +
@@ -1420,7 +1421,7 @@ events.push(function() {
 				if (!showIdle && idle && g !== 'wan') return;
 				if (g === 'vpn' && !showVpn) return;
 				var typ = g === 'shaped' ? '<span class="label label-success">' + t('shaped') + ' (' + esc(SHAPED[i.if]) + ')</span>' : labels[g];
-				if (g === 'shaped' || g === 'unshaped' || g === 'vpn') {
+				if (MAYCHANGE && (g === 'shaped' || g === 'unshaped' || g === 'vpn')) {
 					typ += ' <button type="button" class="btn btn-xs btn-default scg-resetif" data-if="' + esc(i.if) + '" data-descr="' + esc(i.descr) + '" data-vpn="' + (g === 'vpn' ? 1 : 0) + '" title="' +
 						esc(g === 'vpn' ? t('End all connections through this tunnel (the tunnel itself stays up); they restart through the current queues and line')
 							: t('End all connections of this interface; they restart through the current queues')) + '"><i class="fa-solid fa-rotate-left"></i> ' + t('Reset states') + '</button>';
@@ -1498,8 +1499,8 @@ events.push(function() {
 				'<td>' + esc(c.client) + '</td><td>' + esc(c.remote) + (c.rule ? ' <small class="text-muted">' + esc(c.rule) + '</small>' : '') +
 				(c.rdrpass ? ' <small class="text-danger">' + esc(t('NAT rule with "Pass": filter rules are skipped')) + '</small>' : '') + '</td>' +
 				'<td class="scg-num">' + fmtAge(c.age) + '</td><td class="scg-num">' + (c.rate === null ? '–' : fmtRate(c.rate)) + '</td>' +
-				'<td><button type="button" class="btn btn-xs btn-danger scg-killconn" data-ids="' + esc(c.ids) + '" title="' + esc(t('End this connection')) + '">' +
-				'<i class="fa-solid fa-xmark"></i> Kill</button></td></tr>';
+				'<td>' + (MAYCHANGE ? '<button type="button" class="btn btn-xs btn-danger scg-killconn" data-ids="' + esc(c.ids) + '" title="' + esc(t('End this connection')) + '">' +
+				'<i class="fa-solid fa-xmark"></i> Kill</button>' : '') + '</td></tr>';
 		});
 		var body = rows ? '<table class="table table-condensed" style="margin-bottom:0"><thead><tr><th>' + t('Why') + '</th><th>Interface</th><th>' + t('Client') + '</th>' +
 			'<th>' + t('Remote') + '</th><th class="scg-num">' + t('Age') + '</th><th class="scg-num">' + t('Rate') + '</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'

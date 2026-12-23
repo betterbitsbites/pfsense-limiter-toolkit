@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.24
+Found by lab tests (dual WAN, VPN, damaged files, edge cases):
+- **Real-time device / low-priority address** (#46): rules with a fixed IPv4
+  address were also generated for IPv6; pf rejected the whole ruleset and kept
+  the old one. The IP version now follows the address.
+- **Autorate without ping answers** (#47): no longer raises limits to the
+  maximum or learns them; state "no ping answers", log line, label in Limiter
+  Live.
+- **Queue length** limited to 1–10000 (#48); larger values overflowed in
+  dummynet.
+- Robustness (#49): damaged history or speed test lines no longer break the
+  graphs; the speed test upload file is removed after each test and on
+  uninstall; Autorate page counts processes and controlling ones; Limiter Live
+  hides reset/kill buttons without the Class Generator privilege; priority
+  factor at least 0.01; messages name interfaces by description; English
+  pinger errors.
+
 ## 0.7.23
 - **English config history** (issue #45): the package wrote some config
   change descriptions in German (generate, remove, gateway rules following a
@@ -42,21 +59,6 @@
   rebuilds pfSense's alias table before its own reloads and when the Autorate
   service re-reads the config.
 
-## 0.7.19
-- **Security review fixes:**
-  - Re-creating limiters writes its dnctl files with random names in the
-    root-only `/var/run` instead of fixed names in `/tmp` (a symlink there
-    could have made root overwrite another file).
-  - The speed test upload file moved from the world-writable `/var/tmp` to
-    `/var/db`; a symlink in its place is removed.
-  - Limiter Live: killing connections, resetting states, the expire fix and
-    re-creating limiters also need the Class Generator privilege; the Limiter
-    Live privilege alone only shows.
-  - The ASN list URL must use `https://` and contain no `%` besides the one
-    `%s` (inserted with `str_replace`, an extra `%d` no longer breaks
-    "Generate").
-  - Release workflow: actions pinned by commit, checkout keeps no token.
-
 ## Earlier versions
 
-Versions before 0.7.19 are in the git history (`git log`).
+Versions before 0.7.20 are in the git history (`git log`).

@@ -223,6 +223,16 @@ History of changes: `CHANGELOG.md`.
   with `scg_gw_prefill()`; saved settings without `mode` stay `single`
   (issue #31).
 - Package version is printed below the tabs by `scg_tabs()` (issue #27).
+- **No ping answers (issue #47):** no answer from any control target for
+  `SCG_AR_BLIND` (5 s) = `blind` (not while paused or sleeping): no increase
+  above the idle target, no learning; state `no_answer`, status `blind`, one
+  log line on entry/exit, Limiter Live label.
+- **Address family of fixed-address rules (issue #46):** device and penalty
+  rules use `scg_addr_ipproto()` (IPv4 → inet, IPv6 → inet6, alias → inet46);
+  an IPv4 source in an inet6 rule makes pf reject the whole ruleset.
+- Queue length 1..`SCG_QLIMIT_MAX` (10000, issue #48); history and speed
+  test lines are type-checked on read (`scg_ar_long_row`, `scg_st_row`); the
+  speed test upload file exists only during a test.
 - **Queue length (issue #41):** empty class `qlimit` = `SCG_QLIMIT_CODEL`
   (1000) for CoDel classes, pfSense default (50) for Tail Drop
   (`scg_class_qlimit()`); with 50 slots WF2Q+ weights hardly work at high

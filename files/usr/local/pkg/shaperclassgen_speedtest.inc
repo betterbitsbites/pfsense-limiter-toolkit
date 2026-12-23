@@ -120,13 +120,41 @@ function scg_st_results($since = 0) {
 		return $out;
 	}
 	while (($l = fgets($fh)) !== false) {
-		$r = json_decode($l, true);
-		if (is_array($r) && isset($r['t']) && $r['t'] >= $since) {
+		$r = scg_st_row(json_decode($l, true));
+		if ($r !== null && $r['t'] >= $since) {
 			$out[] = $r;
 		}
 	}
 	fclose($fh);
 	return $out;
+}
+
+/* Ein Messergebnis pruefen: falsche Typen (kaputte Zeile) werden entfernt statt als NaN angezeigt */
+function scg_st_row($r) {
+	if (!is_array($r) || !isset($r['t']) || !is_numeric($r['t'])) {
+		return null;
+	}
+	$r['t'] = (int)$r['t'];
+	foreach (array('down', 'up', 'down_curl', 'up_curl', 'mb', 'wan_mb') as $k) {
+		if (isset($r[$k]) && !is_numeric($r[$k])) {
+			unset($r[$k]);
+		}
+	}
+	foreach (array('ping', 'ping_down', 'ping_up') as $k) {
+		if (!isset($r[$k])) {
+			continue;
+		}
+		if (!is_array($r[$k])) {
+			unset($r[$k]);
+			continue;
+		}
+		foreach ($r[$k] as $f => $v) {
+			if ($v !== null && !is_numeric($v)) {
+				$r[$k][$f] = null;
+			}
+		}
+	}
+	return $r;
 }
 
 function scg_st_append($r, $keepdays) {
@@ -339,6 +367,13 @@ function scg_st_prepare_file($a) {
 	}
 }
 
+/* Upload chunk entfernen (nach jedem Test und bei der Deinstallation) */
+function scg_st_remove_file() {
+	if (is_file(SCG_ST_FILE) || is_link(SCG_ST_FILE)) {
+		@unlink(SCG_ST_FILE);
+	}
+}
+
 /* Pause Autorate until $until (unix time) */
 function scg_st_pause_autorate($until) {
 	@file_put_contents(SCG_AR_PAUSE, (string)intval($until));
@@ -399,6 +434,8 @@ function scg_st_run($manual = false, $exclusive = false) {
 	$dur = intval($a['duration']);
 	scg_st_status('prepare');
 	scg_st_prepare_file($a);
+	/* 25 MB Zufallsdaten nur fuer die Dauer des Tests (/var kann eine kleine RAM-Disk sein) */
+	register_shutdown_function('scg_st_remove_file');
 	if (!empty($a['pause_autorate']) || $exclusive) {
 		scg_st_pause_autorate(time() + 2 * $dur + 30);
 		/* resume even if the run aborts */

@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.23');
+define('SCG_VERSION', '0.7.24');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -39,6 +39,7 @@ define('SCG_QTAG', '[SCG]');      /* Prefix der Queue-Beschreibung */
  * CoDel haelt die Queue trotzdem kurz. Tail-Drop-Klassen behalten 50.
  */
 define('SCG_QLIMIT_CODEL', 1000);
+define('SCG_QLIMIT_MAX', 10000);   /* groesster erlaubter Wert; dummynet speichert 32 bit, pfSense hebt pipe_slot_limit mit */
 define('SCG_RTAG', 'SCG:');       /* Prefix der Regelbeschreibung bis 0.1.2 */
 define('SCG_RTAG2', 'SCG Pipe ');  /* Prefix ab 0.1.3: zeigt die Limiter-Pipes */
 define('SCG_GW_DEFAULT', '@default');  /* 'follow'-Ziel: Standard-Gateway der pfSense statt einer Gruppe */
@@ -750,7 +751,8 @@ function scg_others_list() {
 function scg_class_qlimit($cs) {
 	$q = trim((string)($cs['qlimit'] ?? ''));
 	if ($q !== '') {
-		return $q;
+		/* gespeicherte Werte aus aelteren Versionen ohne Obergrenze begrenzen */
+		return ctype_digit($q) ? (string)max(1, min(SCG_QLIMIT_MAX, (int)$q)) : '';
 	}
 	return ($cs['aqm'] ?? 'codel') === 'codel' ? (string)SCG_QLIMIT_CODEL : '';
 }
@@ -942,11 +944,14 @@ function scg_validate($s, &$errors) {
 	$pipes = scg_pipes();
 	$tags = array();
 	$active = 0;
+	$descr = function_exists('get_configured_interface_with_descr') ? (array)get_configured_interface_with_descr() : array();
 	foreach ($s['vlans'] as $v) {
 		if (empty($v['enable'])) {
 			continue;
 		}
 		$active++;
+		/* Meldungen mit dem Namen aus der GUI (z. B. CLIENTS), nicht opt1 */
+		$v['if'] = $descr[$v['if']] ?? $v['if'];
 		$t = $v['tag'] ?? '';
 		if (!preg_match('/^[A-Za-z0-9]{1,10}$/', $t)) {
 			$errors[] = scg_t('Tag for %s must be 1-10 characters [A-Za-z0-9].', $v['if']);
@@ -955,7 +960,7 @@ function scg_validate($s, &$errors) {
 		}
 		$tags[strtolower($t)] = true;
 		$f = floatval($v['factor']);
-		if ($f <= 0 || $f > 1) {
+		if ($f < 0.01 || $f > 1) {
 			$errors[] = scg_t('Priority factor for %s must be between 0.01 and 1.', $v['if']);
 		}
 		/* Modus "gateway": Limiter haengen an den Gateways (scg_validate_gw) */
@@ -977,8 +982,8 @@ function scg_validate($s, &$errors) {
 		if (!is_numeric($w) || intval($w) < 1 || intval($w) > 100) {
 			$errors[] = scg_t('Weight of %s must be between 1 and 100.', $c);
 		}
-		if ($d['qlimit'] !== '' && (!ctype_digit((string)$d['qlimit']) || intval($d['qlimit']) < 1)) {
-			$errors[] = scg_t('Queue length of %s must be empty or a positive number.', $c);
+		if ($d['qlimit'] !== '' && (!ctype_digit((string)$d['qlimit']) || intval($d['qlimit']) < 1 || intval($d['qlimit']) > SCG_QLIMIT_MAX)) {
+			$errors[] = scg_t('Queue length of %s must be empty or a number from 1 to %d.', $c, SCG_QLIMIT_MAX);
 		}
 		if (!in_array($d['aqm'], array('droptail', 'codel'))) {
 			$errors[] = scg_t('Unknown AQM value for %s.', $c);
@@ -1029,6 +1034,23 @@ function scg_validate($s, &$errors) {
 /* ------------------------------------------------------------------ */
 /* Plan erstellen                                                      */
 /* ------------------------------------------------------------------ */
+
+/*
+ * IP-Version einer Regel mit fester Quelladresse: eine IPv4-Adresse oder ein
+ * IPv4-Netz in einer inet6-Regel (oder umgekehrt) laesst pf den ganzen
+ * Regelsatz ablehnen ("rule expands to no valid combination"). Aliase
+ * (Tabellen) duerfen beide Versionen haben.
+ */
+function scg_addr_ipproto($a) {
+	$ip = explode('/', trim((string)$a))[0];
+	if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+		return 'inet';
+	}
+	if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+		return 'inet6';
+	}
+	return 'inet46';
+}
 
 function scg_port($start, $end) {
 	if ($start === '' || $start === null) {
@@ -1499,10 +1521,10 @@ function scg_build_plan($s, $status = null) {
 				$dl = ($sch == 'simple') ? 'Devices' : 'VoIP device';
 				if (!empty($s['devudp'])) {
 					/* Nur UDP ohne QUIC: Spiel-/Sprachverkehr ja, Downloads und Updates nein */
-					$rules[] = scg_make_rule($v, $cls, $s, $dl . ' UDP', 'udp', 'inet46', SCG_NOQUIC, 'dst', $s['voip']['address']);
+					$rules[] = scg_make_rule($v, $cls, $s, $dl . ' UDP', 'udp', scg_addr_ipproto($s['voip']['address']), SCG_NOQUIC, 'dst', $s['voip']['address']);
 					$noquic = true;
 				} else {
-					$rules[] = scg_make_rule($v, $cls, $s, $dl, null, 'inet46', '', 'dst', $s['voip']['address']);
+					$rules[] = scg_make_rule($v, $cls, $s, $dl, null, scg_addr_ipproto($s['voip']['address']), '', 'dst', $s['voip']['address']);
 				}
 			}
 			foreach ($entries[$cls] as $e) {
@@ -1532,7 +1554,7 @@ function scg_build_plan($s, $status = null) {
 		}
 		/* 3. Strafbox zuletzt, damit sie immer gewinnt */
 		if ($s['penalty'] !== '') {
-			$rules[] = scg_make_rule($v, scg_role_class($sch, 'low'), $s, ($sch == 'simple') ? 'Devices' : 'Penalty box', null, 'inet46', '', 'dst', $s['penalty']);
+			$rules[] = scg_make_rule($v, scg_role_class($sch, 'low'), $s, ($sch == 'simple') ? 'Devices' : 'Penalty box', null, scg_addr_ipproto($s['penalty']), '', 'dst', $s['penalty']);
 		}
 		$plan['perif'][$v['if']] = count($rules);
 		$plan['rules'] = array_merge($plan['rules'], $rules);
@@ -3182,6 +3204,7 @@ function shaperclassgen_deinstall() {
 		install_cron_job('/usr/local/bin/php -f /usr/local/pkg/shaperclassgen_speedtest.php run', false);
 	}
 	@unlink('/var/tmp/scg_speedtest.bin');
+	@unlink('/var/db/scg_speedtest.bin');
 	return true;
 }
 
