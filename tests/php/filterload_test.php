@@ -14,12 +14,15 @@ $n = array($now - 100 => array('id' => 'filter_load', 'notice' => $err, 'categor
 	$now - 50 => array('id' => 'something_else', 'notice' => 'other', 'category' => 'General'));
 file_put_contents($st, "Initializing\nGenerating filter rules\nDone\n");
 touch($st, $now - 200);
+clearstatcache(true, $st); /* filemtime() is cached, touch() does not reset it on every PHP version */
 $e = scg_filter_load_error($n, $st);
 check($e !== null && $e['t'] == $now - 100 && $e['text'] === $err, 'notice newer than the last finished reload: error with its text and time');
 touch($st, $now - 10);
+clearstatcache(true, $st); /* filemtime() is cached, touch() does not reset it on every PHP version */
 check(scg_filter_load_error($n, $st) === null, 'a later reload finished with "Done": resolved');
 file_put_contents($st, "Initializing\n" . $err . "\n");
 touch($st, $now - 10);
+clearstatcache(true, $st); /* filemtime() is cached, touch() does not reset it on every PHP version */
 check(scg_filter_load_error($n, $st) !== null, 'later status ends with an error, not "Done": still an error');
 $n[$now - 5] = array('id' => 'filter_load', 'notice' => 'newest label &quot;id=1&quot; &amp;', 'category' => 'Filter Reload');
 check(scg_filter_load_error($n, $st)['text'] === 'newest label "id=1" &', 'newest notice wins, HTML entities of the stored notice decoded');
