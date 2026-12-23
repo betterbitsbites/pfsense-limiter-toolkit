@@ -1,0 +1,6 @@
+{
+  "checks": [
+    {"name": "tests", "cmd": ["tests/run.sh"]},
+    {"name": "translations", "cmd": ["tools/i18n_check.py"]}
+  ]
+}
