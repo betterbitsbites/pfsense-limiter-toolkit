@@ -87,6 +87,7 @@ if ($_POST) {
 		$a['idlemode'] = in_array($im, array('learned', 'base', 'limiter'), true) ? $im : 'learned';
 		$a['learnbase'] = ($a['idlemode'] === 'learned');
 		$a['monitor'] = !empty($_POST['monitor']);
+		$a['aqmfix'] = !empty($_POST['aqmfix']);
 		if (!$gwmode) {
 			foreach (array('down', 'up') as $d) {
 				foreach (array('pipe', 'min', 'base', 'max') as $k) {
@@ -347,7 +348,10 @@ function dir_rows($d, $label, $a, $pipes) {
 		<label><input type="checkbox" name="enable" value="1" <?=!empty($a['enable']) ? 'checked' : ''?>> <?=scg_t('Enable Autorate')?></label>
 		&nbsp;&nbsp;
 		<label><input type="checkbox" name="monitor" value="1" <?=!empty($a['monitor']) ? 'checked' : ''?>> <?=scg_t('Measure latency even when Autorate is off (for Limiter Live)')?></label>
+		&nbsp;&nbsp;
+		<label><input type="checkbox" name="aqmfix" value="1" <?=!empty($a['aqmfix']) ? 'checked' : ''?>> <?=scg_t('Repair CoDel automatically')?></label>
 		<p class="help-block"><?=scg_t('The service continuously measures the ping time to the targets below. If it rises well above the learned base latency under load, traffic is queuing at the provider: the limiter is then lowered just below the throughput currently achieved, so that <i>your</i> limiter is the narrowest point again and the weights take effect. With a free line it is raised step by step up to the maximum; when idle it slowly moves towards the base value. The limiter bandwidth in the configuration stays unchanged; only the running value is changed.')?></p>
+		<p class="help-block"><?=scg_t('<b>Repair CoDel automatically:</b> when pfSense reloads the limiters while traffic is running (for example during gateway events), the kernel rejects CoDel on busy queues ("flowset busy"); they then run as tail drop with much higher latency. The service checks this every 30 s and re-creates the affected limiters (traffic through them pauses for a moment), at most once every 10 minutes. Works while the service runs (Autorate or latency measurement on).')?></p>
 		<?php if ($gwmode): ?>
 		<h4><?=scg_t('Autorate per gateway')?></h4>
 		<?php if (!$gwprof): ?>

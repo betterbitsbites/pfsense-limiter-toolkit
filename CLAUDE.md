@@ -245,6 +245,12 @@ History of changes: `CHANGELOG.md`.
   filed during its reload; `scg_apply()` adds it to the errors, the gateway
   follow refresh logs it. Class Generator and Limiter Live (`getstats.filtererr`)
   show a red box.
+- **CoDel repair (issue #52):** pfSense's own limiter reloads under load (filter
+  reloads on gateway events) drop AQM on busy queues. `scg_aqm_watch()` runs in
+  the service (gateway parent / single-mode loop, option `aqmfix`, default on):
+  every 30 s, two checks in a row with queues without AQM and
+  `/tmp/rules.limiter` unchanged for 15 s → `scg_dn_recreate()`; at most every
+  10 min, gives up after 3 repairs that leave queues without AQM.
 - Queue length 1..`SCG_QLIMIT_MAX` (10000, issue #48); history and speed
   test lines are type-checked on read (`scg_ar_long_row`, `scg_st_row`); the
   speed test upload file exists only during a test.

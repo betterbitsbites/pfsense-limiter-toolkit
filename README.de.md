@@ -4,7 +4,7 @@
 
 ![pfSense Limiter Toolkit: 12,8 ms Ping im Mittel bei 803 Mbit/s Download](docs/images/hero.png)
 
-Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.26) für Traffic
+Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.27) für Traffic
 Shaping mit **Limitern** (dummynet, WF2Q+):
 
 - **Klassen-Generator**: Verkehrsklassen als Child-Queues der Limiter plus
@@ -191,10 +191,13 @@ beachten**: bei 1 Gbit/s etwa 1 GB je Test.
 - Auf eigenen Pass-Regeln geshapter Interfaces keine Pipes setzen.
 - Eigene öffentliche IPv6-Präfixe zu den lokalen Netzen hinzufügen, sonst wird
   IPv6 zwischen VLANs geshapt.
-- CoDel geht auf einer Queue verloren, wenn sie geändert wird, während ihr
-  Limiter Verkehr hat (Grenze des Kernels). Der Klassen-Generator legt die
-  betroffenen Limiter nach *Generate / Update* neu an; Limiter Live warnt und
-  bietet *Re-create limiters* an.
+- CoDel geht auf einer Queue verloren, wenn pfSense ihren Limiter bei
+  laufendem Verkehr neu lädt (Grenze des Kernels, Konsolenmeldung
+  `config_aqm … flowset busy`), z. B. bei Gateway-Ereignissen. Der
+  Klassen-Generator legt die betroffenen Limiter nach *Generate / Update* neu
+  an, der Autorate-Dienst repariert sie innerhalb etwa einer Minute
+  (*Repair CoDel automatically*, standardmäßig an; braucht Autorate oder die
+  Latenzmessung), und Limiter Live warnt und bietet *Re-create limiters* an.
 
 ## Lizenz
 

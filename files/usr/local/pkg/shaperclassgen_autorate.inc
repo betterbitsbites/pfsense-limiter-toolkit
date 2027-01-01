@@ -67,6 +67,7 @@ function scg_ar_defaults() {
 		'learnbase' => true,    /* Basis lernen: Leerlauf-Ziel und Startwert = zuletzt stabil laufende Rate */
 		'idlemode' => '',       /* ruhige Leitung: 'learned' (langsam ueber die gelernte Basis), 'base' / 'limiter' (schnell); '' = aus learnbase (Issue #26) */
 		'monitor' => true,      /* Latenz auch messen, wenn Autorate aus ist (fuer Limiter Live) */
+		'aqmfix' => true,       /* Issue #52: CoDel nach Limiter-Reloads unter Last automatisch reparieren */
 		'pingmode' => 'echo',   /* 'echo' = RTT, 'ts' = ICMP-Timestamp: Verzoegerung je Richtung */
 		'ts_country' => '',     /* Land der Reflektoren (ISO, 2 Buchstaben), '' = automatisch */
 		'ts_manual' => '',      /* feste Reflektoren statt automatischer Auswahl */
@@ -3677,6 +3678,7 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 	$ts_lossnap = array();
 	/* Failover: Standardroute alle 5 s pruefen, Wechsel erst nach 2 gleichen Ergebnissen */
 	$fo_next = 0;
+	$aqm_st = array();
 	$fo_cand = null;
 	$fo_count = 0;
 	$cur_iv = null;
@@ -3823,6 +3825,10 @@ function scg_ar_loop($cfg, $gwname = null, $ppid = 0) {
 		 * Ersatzleitung. VPN-Tunnel als Standardroute zaehlen nicht (laufen
 		 * ueber das Haupt-WAN).
 		 */
+		/* Issue #52: Queues ohne CoDel reparieren (prueft selbst nur alle 30 s) */
+		if (!$child && !empty($cfg['aqmfix']) && function_exists('scg_aqm_watch')) {
+			scg_aqm_watch($aqm_st, $now);
+		}
 		if (!$child && $now >= $fo_next && $wan) {
 			$fo_next = $now + 5;
 			$def = scg_ar_default_iface();
@@ -4402,6 +4408,7 @@ function scg_ar_run_parent($cfg) {
 	$sig_mtime = @filemtime(SCG_AR_RELOAD);
 	$sig_force = false;
 	$restart_mode = false;
+	$aqm_st = array();
 
 	$start = function ($gw, $e, $sig) use (&$kids, $me) {
 		$cmd = array('/usr/local/bin/php', '-f', '/usr/local/pkg/shaperclassgen_autorate.php', 'gw', (string)$gw, (string)$me);
@@ -4453,6 +4460,10 @@ function scg_ar_run_parent($cfg) {
 				if ($chg) {
 					syslog(LOG_NOTICE, 'ShaperClassGen Autorate: rules of following VPN gateways updated: ' . implode(', ', (array)$chg));
 				}
+			}
+			/* Issue #52: Queues ohne CoDel reparieren (prueft selbst nur alle 30 s) */
+			if (!empty($cfg['aqmfix']) && function_exists('scg_aqm_watch')) {
+				scg_aqm_watch($aqm_st, $now);
 			}
 			/* Konfiguration neu einlesen, wenn config.xml sich geaendert hat oder Anwenden signalisiert */
 			global $g;

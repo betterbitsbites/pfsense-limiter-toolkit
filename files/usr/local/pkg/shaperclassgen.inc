@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.26');
+define('SCG_VERSION', '0.7.27');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2672,6 +2672,78 @@ function scg_dn_recreate($rulesfile = SCG_DN_RULES) {
 		}
 	}
 	return array($before, $after);
+}
+
+/* Anzahl der Queues ohne angehaengtes AQM ("dnctl queue show") */
+function scg_dn_aqm_missing() {
+	$o = array();
+	exec('/sbin/dnctl queue show 2>/dev/null', $o);
+	$n = 0;
+	foreach (scg_dn_parse_queues($o) as $q) {
+		if ($q['aqm'] === 'missing') {
+			$n++;
+		}
+	}
+	return $n;
+}
+
+/*
+ * Issue #52: CoDel automatisch reparieren. Laedt pfSense die Limiter unter Last
+ * neu (z. B. Filter-Reload bei Gateway-Ereignissen), verlieren belegte Queues ihr
+ * AQM ("flowset busy"). Der Dienst ruft das im Takt auf; geprueft wird alle 30 s.
+ * Erst wenn zwei Pruefungen hintereinander Queues ohne AQM sehen und die
+ * Limiter-Regeldatei seit 15 s unveraendert ist (Generate / Reload fertig), werden
+ * die Limiter neu angelegt; hoechstens einmal je 10 min. Bleiben nach 3 Versuchen
+ * in Folge Queues ohne AQM (Limiter direkt in einer Regel), wird aufgegeben, bis
+ * alle Queues wieder AQM haben. $st = Zustand des Aufrufers (Referenz).
+ * Liefert das Ergebnis von scg_dn_recreate() oder null, wenn nichts getan wurde.
+ */
+function scg_aqm_watch(&$st, $now, $missing = null, $recreate = 'scg_dn_recreate', $rulesfile = SCG_DN_RULES) {
+	if (!is_array($st)) {
+		$st = array();
+	}
+	$st += array('next' => 0, 'seen' => false, 'last' => 0, 'fails' => 0, 'gaveup' => false);
+	if ($now < $st['next']) {
+		return null;
+	}
+	$st['next'] = $now + 30;
+	$n = ($missing === null) ? scg_dn_aqm_missing() : (int)$missing;
+	if ($n === 0) {
+		$st['seen'] = false;
+		$st['fails'] = 0;
+		$st['gaveup'] = false;
+		return null;
+	}
+	clearstatcache(true, $rulesfile);
+	$mt = @filemtime($rulesfile);
+	if ($mt !== false && $mt > $now - 15) {
+		return null;
+	}
+	if (!$st['seen']) {
+		$st['seen'] = true;
+		return null;
+	}
+	if ($st['gaveup'] || $now - $st['last'] < 600) {
+		return null;
+	}
+	$st['last'] = $now;
+	$rc = call_user_func($recreate);
+	if ($rc === null) {
+		return null;
+	}
+	if ($rc[1] > 0) {
+		$st['fails']++;
+		if ($st['fails'] >= 3) {
+			$st['gaveup'] = true;
+			syslog(LOG_WARNING, "ShaperClassGen: CoDel is still not active on {$rc[1]} queues after 3 repairs; a limiter is probably used directly by a rule, only a reboot helps");
+			return $rc;
+		}
+	} else {
+		$st['fails'] = 0;
+		$st['seen'] = false;
+	}
+	syslog(LOG_NOTICE, "ShaperClassGen: CoDel was not active on {$rc[0]} queues (limiters reloaded under load); limiters re-created, {$rc[1]} queues still without CoDel");
+	return $rc;
 }
 
 /* dummynet-Zaehler bleiben nur stabil, wenn leere Queues nicht geloescht werden */

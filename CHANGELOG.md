@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.27
+- **CoDel is repaired automatically** (#52): when pfSense reloads the limiters
+  under load (e.g. filter reloads during gateway events), busy queues lose
+  CoDel (`config_aqm … flowset busy`). The Autorate service checks every 30 s
+  and re-creates the affected limiters (at most every 10 min, gives up after 3
+  attempts that do not help). Option *Repair CoDel automatically* on the
+  Autorate page, on by default.
+
 ## 0.7.26
 - **"Not shaped" split into its parts** (#18): Limiter Live shows how much
   traffic of each shaped interface did not pass its queues (with a hint to

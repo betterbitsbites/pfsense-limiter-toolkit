@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.26) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.27) for traffic
 shaping with **limiters** (dummynet, WF2Q+):
 
 - **Class Generator**: traffic classes as limiter child queues plus floating
@@ -190,10 +190,13 @@ at 1 Gbit/s about 1 GB per test.
 - Do not set pipes on your own pass rules of shaped interfaces.
 - Add your public IPv6 prefixes to the local networks, otherwise inter-VLAN
   IPv6 is shaped.
-- CoDel on a queue is lost when the queue changes while its limiter carries
-  traffic (kernel limitation). The Class Generator re-creates the affected
-  limiters after *Generate / Update*; Limiter Live warns and offers
-  *Re-create limiters*.
+- CoDel on a queue is lost when pfSense reloads its limiter while it carries
+  traffic (kernel limitation, console message `config_aqm … flowset busy`),
+  for example during gateway events. The Class Generator re-creates the
+  affected limiters after *Generate / Update*, the Autorate service repairs
+  them within about a minute (*Repair CoDel automatically*, on by default;
+  needs Autorate or the latency measurement on), and Limiter Live warns and
+  offers *Re-create limiters*.
 
 ## License
 
