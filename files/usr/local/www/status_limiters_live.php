@@ -1542,6 +1542,7 @@ events.push(function() {
 	var CONN_GRP = {
 		old: ['label-warning', t('older than last Generate / Update')],
 		portfwd: ['label-danger', t('port forward, not shaped')],
+		upnp: ['label-danger', t('UPnP/PCP mapping, not shaped')],
 		self: ['label-default', t('pfSense itself')]
 	};
 	function fmtAge(s) {
@@ -1551,10 +1552,12 @@ events.push(function() {
 	function renderConns(d) {
 		var rows = '';
 		(d.list || []).forEach(function(c) {
-			var g = CONN_GRP[c.grp];
+			var g = CONN_GRP[c.upnp ? 'upnp' : c.grp];
 			rows += '<tr><td><span class="label ' + g[0] + '">' + g[1] + '</span></td><td>' + esc(c.ifdescr) + ' <small class="text-muted">' + esc(c.proto) + '</small></td>' +
 				'<td>' + esc(c.client) + '</td><td>' + esc(c.remote) + (c.rule ? ' <small class="text-muted">' + esc(c.rule) + '</small>' : '') +
-				(c.rdrpass ? ' <small class="text-danger">' + esc(t('NAT rule with "Pass": filter rules are skipped')) + '</small>' : '') + '</td>' +
+				(c.upnp ? ' <small class="text-danger">' + esc(t('port opened by a program through UPnP/PCP: filter rules are skipped')) +
+					' (<a href="/status_upnp.php">' + esc(t('Status > UPnP IGD & PCP')) + '</a>)</small>' :
+				(c.rdrpass ? ' <small class="text-danger">' + esc(t('NAT rule with "Pass": filter rules are skipped')) + '</small>' : '')) + '</td>' +
 				'<td class="scg-num">' + fmtAge(c.age) + '</td><td class="scg-num">' + (c.rate === null ? '–' : fmtRate(c.rate)) + '</td>' +
 				'<td>' + (MAYCHANGE ? '<button type="button" class="btn btn-xs btn-danger scg-killconn" data-ids="' + esc(c.ids) + '" title="' + esc(t('End this connection')) + '">' +
 				'<i class="fa-solid fa-xmark"></i> Kill</button>' : '') + '</td></tr>';
@@ -1566,7 +1569,7 @@ events.push(function() {
 		var html = '<div class="panel panel-default" data-scg-sec="conns"><div class="panel-heading"><h2 class="panel-title">' + t('Connections that may bypass the limiters') +
 			' <small>' + t('%s states', d.total) + (d.applied ? ' &middot; ' + t('last Generate / Update') + ' ' + new Date(d.applied * 1000).toLocaleString() : '') + '</small></h2></div>' +
 			'<div class="table-responsive panel-body">' + body + '<p class="help-block" style="margin:6px 0 0">' +
-			t('pf does not show which connection uses which queue, so this list shows candidates: connections of shaped interfaces that started before the last Generate / Update (they may have no queue or an outdated one; ending them makes the program reconnect through the current queues), port forwards that are not shaped (option for connections from the internet off, connection older than its rule, or NAT rule with "Pass"), and connections of pfSense itself (e.g. VPN tunnels, not shaped by design). Rate = since the previous query.') +
+			t('pf does not show which connection uses which queue, so this list shows candidates: connections of shaped interfaces that started before the last Generate / Update (they may have no queue or an outdated one; ending them makes the program reconnect through the current queues), port forwards that are not shaped (option for connections from the internet off, connection older than its rule, NAT rule with "Pass", or a port opened through UPnP/PCP), and connections of pfSense itself (e.g. VPN tunnels, not shaped by design). Rate = since the previous query.') +
 			'</p></div></div>';
 		$('#scg_conns').html(html);
 		applyToggles();

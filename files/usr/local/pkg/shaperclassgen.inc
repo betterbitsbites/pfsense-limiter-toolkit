@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.27');
+define('SCG_VERSION', '0.7.28');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -2987,8 +2987,11 @@ function scg_states_parse($lines) {
 		} elseif (preg_match('/^\s*rule: .*?label "descr=([^"]*)"/', $l, $m)) {
 			$cur['rule'] = $m[1];
 		} elseif (preg_match('/^\s*rule: rdr /', $l)) {
-			/* Port-Weiterleitung mit "Filter rule association: Pass": pf ueberspringt die Filterregeln */
+			/* Port-Weiterleitung mit "Filter rule association: Pass" oder UPnP/PCP-Mapping: pf ueberspringt die Filterregeln */
 			$cur['rdrpass'] = true;
+			if (preg_match('/ label "([^"]*)"/', $l, $lm)) {
+				$cur['rdrlabel'] = $lm[1];
+			}
 		}
 	}
 	if ($cur) {
@@ -3028,6 +3031,37 @@ function scg_rdr_pass_rules() {
 		}
 	}
 	return $out;
+}
+
+/* Issue #53: UPnP IGD & PCP (miniupnpd) an? */
+function scg_upnp_enabled() {
+	return scg_cfg_get('installedpackages/miniupnpd/config/0/enable', '') === 'on';
+}
+
+/*
+ * Labels der Weiterleitungen, die der UPnP-Dienst angelegt hat (Anchor "miniupnpd").
+ * Seine rdr-Regeln ueberspringen wie "rdr pass" alle Filterregeln.
+ */
+function scg_upnp_rdr_labels($lines = null) {
+	if ($lines === null) {
+		$lines = array();
+		exec(SCG_PFCTL . ' -a miniupnpd -sn 2>/dev/null', $lines);
+	}
+	$out = array();
+	foreach ($lines as $l) {
+		if (preg_match('/^rdr\b.* label "([^"]*)"/', $l, $m)) {
+			$out[$m[1]] = true;
+		}
+	}
+	return $out;
+}
+
+/* State einer UPnP/PCP/NAT-PMP-Weiterleitung? ($labels = scg_upnp_rdr_labels()) */
+function scg_state_is_upnp($s, $labels) {
+	if (empty($s['rdrpass']) || !isset($s['rdrlabel'])) {
+		return false;
+	}
+	return isset($labels[$s['rdrlabel']]) || preg_match('/^(PCP MAP|NAT-PMP) /', $s['rdrlabel']);
 }
 
 /* Adresse ohne Port: "1.2.3.4:443" -> "1.2.3.4", "2001:db8::1[443]" -> "2001:db8::1" */
@@ -3249,6 +3283,7 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 	}
 	/* Port-Weiterleitungen zu geshapten Interfaces sind geshapt, wenn die Inbound-Regeln (Issue #19) beim Start schon galten */
 	$inbound = !empty($set['inbound']) && scg_is_applied_inbound();
+	$upnpl = null;
 	$snap = array();
 	$list = array();
 	/* Wohin geht der Verkehr der Interfaces? Rate je Interface und Gateway-Interface (route-to) */
@@ -3318,7 +3353,13 @@ function scg_conn_list($lines = null, $now = null, $limit = 40) {
 		$rate = isset($pb[$s['id']]) && $s['bytes'] >= $pb[$s['id']] ? ($s['bytes'] - $pb[$s['id']]) * 8 / $dt : null;
 		$list[] = array('grp' => $grp, 'if' => $s['if'], 'ifdescr' => $realdescr[$s['if']] ?? $s['if'], 'proto' => $s['proto'],
 			'client' => $client, 'remote' => $remote, 'age' => $s['age'], 'bytes' => $s['bytes'], 'rate' => $rate,
-			'rule' => $s['rule'], 'rdrpass' => !empty($s['rdrpass']), 'ids' => implode(',', $ids));
+			'rule' => $s['rule'], 'rdrpass' => !empty($s['rdrpass']), 'upnp' => false, 'ids' => implode(',', $ids));
+		if (!empty($s['rdrpass']) && $grp === 'portfwd') {
+			if ($upnpl === null) {
+				$upnpl = scg_upnp_rdr_labels();
+			}
+			$list[count($list) - 1]['upnp'] = scg_state_is_upnp($s, $upnpl);
+		}
 	}
 	@file_put_contents(SCG_CONNS_SNAP, json_encode(array('t' => $now, 'b' => $snap, 'd' => $sd)));
 	usort($list, function ($a, $b) {

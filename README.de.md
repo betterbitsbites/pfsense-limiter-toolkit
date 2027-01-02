@@ -4,7 +4,7 @@
 
 ![pfSense Limiter Toolkit: 12,8 ms Ping im Mittel bei 803 Mbit/s Download](docs/images/hero.png)
 
-Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.27) für Traffic
+Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.28) für Traffic
 Shaping mit **Limitern** (dummynet, WF2Q+):
 
 - **Klassen-Generator**: Verkehrsklassen als Child-Queues der Limiter plus
@@ -80,7 +80,10 @@ niedrig 0,2 oder eigener Wert).
 - **Verbindungen aus dem Internet** (Port-Weiterleitungen, Option, Standard an)
   landen in qDefault des Ziel-Interfaces. Port-Weiterleitungen mit *Filter rule
   association: Pass* überspringen alle Filterregeln und bleiben ungeshapt; der
-  Klassen-Generator listet sie auf.
+  Klassen-Generator listet sie auf. Dasselbe gilt für Ports, die Programme über
+  UPnP IGD & PCP öffnen: Der Klassen-Generator warnt, wenn der Dienst an ist,
+  und Limiter Live kennzeichnet diese Verbindungen als *UPnP/PCP mapping*. Damit
+  ein Host geshapt bleibt, ihn in den UPnP-ACL-Einträgen sperren.
 - **Verwaiste Objekte:** Wird ein geshaptes Interface oder Gateway in pfSense
   gelöscht, bietet der Klassen-Generator *Remove orphaned objects* an.
 

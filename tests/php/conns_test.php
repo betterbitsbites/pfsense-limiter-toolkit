@@ -8,7 +8,7 @@ file_put_contents(SCG_APPLIED, (string)(time() - 3600));
 $lines = array();
 exec(SCG_PFCTL . ' -vvss', $lines);
 $st = scg_states_parse($lines);
-check(count($st) == 11 && $st[0]['dir'] === 'in' && $st[1]['lnat'] === '10.0.1.5:40000' && $st[1]['id'] === 'bbbb000000000002/0000abcd', 'pfctl -vvss parsed (' . count($st) . ' states)');
+check(count($st) == 14 && $st[0]['dir'] === 'in' && $st[1]['lnat'] === '10.0.1.5:40000' && $st[1]['id'] === 'bbbb000000000002/0000abcd', 'pfctl -vvss parsed (' . count($st) . ' states)');
 check($st[0]['age'] == 18000 && $st[0]['bytes'] == 2001000 && $st[0]['rule'] === 'Default allow LAN', 'age, bytes and rule description');
 $r = scg_conn_list();
 $g = array();
@@ -21,11 +21,17 @@ $pf = array();
 foreach ($g['portfwd'] ?? array() as $c) {
 	$pf[$c['client']] = $c;
 }
-check(count($pf) == 2 && isset($pf['10.0.3.20:27015']) && $pf['10.0.3.20:27015']['ids'] === 'cccc000000000004/0000abcd,dddd000000000005/0000abcd' && !$pf['10.0.3.20:27015']['rdrpass'],
+check(count($pf) == 4 && isset($pf['10.0.3.20:27015']) && $pf['10.0.3.20:27015']['ids'] === 'cccc000000000004/0000abcd,dddd000000000005/0000abcd' && !$pf['10.0.3.20:27015']['rdrpass'],
 	'port forward listed with the inside state');
 check(isset($pf['10.0.3.21:8080']) && $pf['10.0.3.21:8080']['if'] === 'igb0' && $pf['10.0.3.21:8080']['rdrpass'] &&
 	$pf['10.0.3.21:8080']['ids'] === '1111000000000010/0000abcd,1111000000000011/0000abcd',
 	'port forward state on "all" mapped to the WAN by its address, rdr pass flagged');
+check(!$pf['10.0.3.21:8080']['upnp'] && !$pf['10.0.3.20:27015']['upnp'], 'normal port forwards are not UPnP');
+check($pf['10.0.3.22:13630']['upnp'] && $pf['10.0.3.22:13630']['rdrpass'] && $pf['10.0.3.22:13630']['ids'] === '2222000000000012/0000abcd,2222000000000013/0000abcd',
+	'PCP mapping recognized (label of the miniupnpd anchor), with its inside state');
+check($pf['10.0.3.23:5000']['upnp'], 'UPnP IGD mapping with a program-chosen label recognized by the anchor listing');
+check(scg_state_is_upnp(array('rdrpass' => true, 'rdrlabel' => 'NAT-PMP 5000 udp'), array()) && !scg_state_is_upnp(array('rdrpass' => true, 'rdrlabel' => 'x'), array()),
+	'without the anchor listing: PCP/NAT-PMP labels still recognized');
 check(count($g['self'] ?? array()) == 1 && $g['self'][0]['remote'] === '192.0.2.99:1194', 'pfSense itself listed, its own pings (ICMP) not');
 check($r['list'][0]['rate'] === null, 'first query: no rate yet');
 $r2 = scg_conn_list(null, microtime(true) + 2);

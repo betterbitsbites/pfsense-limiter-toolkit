@@ -263,6 +263,13 @@ History of changes: `CHANGELOG.md`.
   address before the forward. `rdr pass` (NAT *Filter rule association: Pass*,
   state rule line `rule: rdr …`) skips all filter rules: never shaped, always
   listed (`rdrpass`), Class Generator lists them (`scg_rdr_pass_rules()`).
+  UPnP IGD & PCP (issue #53): miniupnpd's rdr rules (anchor `miniupnpd`,
+  printed `rdr quick …` on 2.9) skip the filter rules the same way. A rdr state
+  whose label is in `pfctl -a miniupnpd -sn` (or starts with `PCP MAP` /
+  `NAT-PMP`) gets `upnp` (`scg_state_is_upnp`); the Class Generator warns when
+  `installedpackages/miniupnpd/config/0/enable` is on. Not shapeable from the
+  WAN side; the inside out-state comes from pfSense's non-quick "let out
+  anything" rule.
 - **Follow the default gateway:** `follow` = `SCG_GW_DEFAULT` (`@default`);
   `scg_gw_group_active()` resolves it via `scg_gw_default_active()`
   (defaultgw4 group → active member, gateway not down → it, else the gateway

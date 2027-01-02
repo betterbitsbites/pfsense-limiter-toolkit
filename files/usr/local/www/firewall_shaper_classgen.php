@@ -765,6 +765,9 @@ function class_select($name, $sel, $classes, $allowEmpty = true) {
 		<br>
 		<label><input type="checkbox" name="inbound" value="1" <?=!empty($s['inbound']) ? 'checked' : ''?>> <?=scg_t('Shape connections started from the internet (port forwards)')?></label>
 		<span class="help-block" style="margin-top:0"><?=scg_t('A port forward (or any connection from the internet to a host in a shaped interface) bypasses the interface rules. Adds one floating match rule per interface on the interfaces with a gateway (direction in, destination = the interface\'s network), which puts these connections into the qDefault queues of the interface.')?></span>
+		<?php if (scg_upnp_enabled()): ?>
+		<div class="alert alert-warning" style="margin:0 0 8px;padding:6px 10px"><?=scg_t('UPnP IGD & PCP is enabled. Ports that programs open through it skip all filter rules, so connections from the internet through these ports are never shaped (Limiter Live lists them). To keep a host shaped, deny it in the ACL entries of Services > UPnP IGD & PCP, for example "deny 1024-65535 192.168.0.10/32 1024-65535"; the program then uses outgoing connections, which are shaped.')?></div>
+		<?php endif; ?>
 		<?php $rdrp = scg_rdr_pass_rules(); if ($rdrp): ?>
 		<div class="alert alert-warning" style="margin:0 0 8px;padding:6px 10px"><?=scg_t('These port forwards use "Filter rule association: Pass". pf skips all filter rules for them, so they are never shaped. To shape them, edit the port forward and choose "Add associated filter rule":')?> <?=h(implode(', ', $rdrp))?></div>
 		<?php endif; ?>

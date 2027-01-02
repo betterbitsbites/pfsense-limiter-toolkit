@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.28
+- **UPnP / PCP mappings recognized** (#53): connections through ports that
+  programs open via pfSense's UPnP IGD & PCP service skip all filter rules.
+  Limiter Live now lists them as *UPnP/PCP mapping, not shaped* (with a link to
+  the UPnP status page) instead of a port forward with "Pass", and the Class
+  Generator warns when the service is on (deny a host in the UPnP ACL to keep
+  it shaped).
+
 ## 0.7.27
 - **CoDel is repaired automatically** (#52): when pfSense reloads the limiters
   under load (e.g. filter reloads during gateway events), busy queues lose

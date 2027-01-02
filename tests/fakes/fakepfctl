@@ -45,6 +45,24 @@ igb1.10 tcp 192.0.2.20:443 <- 10.0.2.7:41000       ESTABLISHED:ESTABLISHED
 ovpnc1 tcp 10.8.0.2:52000 (10.0.2.7:41000) -> 192.0.2.20:443       ESTABLISHED:ESTABLISHED
    age 00:00:20, expires in 23:59:59, 10:20 pkts, 500:9000 bytes, rule 124
    id: ffff000000000008 creatorid: 0000abcd
+all udp 10.0.3.22:13630 (203.0.113.7:13630) <- 198.51.100.70:7000       MULTIPLE:MULTIPLE
+   age 00:02:00, expires in 00:00:16, 3:3 pkts, 387:1086 bytes, anchor 3, rule 0
+   id: 2222000000000012 creatorid: 0000abcd
+   origif: igb0
+   rule: rdr quick on igb0 inet proto udp from any to any port = 13630 keep state label "PCP MAP 0123456789abcdef01234567" rtable 0 ->  port 13630
+igb1.30 udp 198.51.100.70:7000 -> 10.0.3.22:13630       MULTIPLE:MULTIPLE
+   age 00:02:00, expires in 00:00:16, 3:3 pkts, 387:1086 bytes, anchor 3, rule 119, allow-opts
+   id: 2222000000000013 creatorid: 0000abcd
+all tcp 10.0.3.23:5000 (203.0.113.7:5000) <- 198.51.100.71:7001       ESTABLISHED:ESTABLISHED
+   age 00:02:00, expires in 23:59:00, 30:30 pkts, 3000:3000 bytes, anchor 3, rule 1
+   id: 2222000000000014 creatorid: 0000abcd
+   rule: rdr quick on igb0 inet proto tcp from any to any port = 5000 keep state label "my game" rtable 0 ->  port 5000
+S
+;;
+*"-a miniupnpd -sn"*)
+cat <<'S'
+rdr quick on igb0 inet proto udp from any to any port = 13630 keep state label "PCP MAP 0123456789abcdef01234567" rtable 0 -> 10.0.3.22 port 13630
+rdr quick on igb0 inet proto tcp from any to any port = 5000 keep state label "my game" rtable 0 -> 10.0.3.23 port 5000
 S
 ;;
 *) echo "$*" >> "$D/run/pfctl.log" ;;
