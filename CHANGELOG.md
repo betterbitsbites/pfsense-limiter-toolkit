@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.29
+- **New queue numbers are reported** (#54): pfSense numbers limiter queues in
+  config order, so adding an interface gives the queues behind it new numbers.
+  Existing connections keep their old number and can end up in a different
+  queue (for example downloads in a backup WAN's upload queue). *Generate /
+  Update* now counts these queues and offers a **Reset states** button.
+
 ## 0.7.28
 - **UPnP / PCP mappings recognized** (#53): connections through ports that
   programs open via pfSense's UPnP IGD & PCP service skip all filter rules.

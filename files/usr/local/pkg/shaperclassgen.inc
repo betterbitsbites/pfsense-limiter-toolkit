@@ -24,7 +24,7 @@ require_once("filter.inc");
 require_once("/usr/local/pkg/shaperclassgen_i18n.inc");
 
 define('SCG_DN_RULES', '/tmp/rules.limiter');
-define('SCG_VERSION', '0.7.28');
+define('SCG_VERSION', '0.7.29');
 define('SCG_BACKUP', '/conf/shaperclassgen.json');
 /* Signal an den Autorate-Dienst: Konfiguration, Limiter und Probe-Kanaele neu einlesen */
 define('SCG_AR_RELOAD', '/var/run/scg_autorate.reload');
@@ -1800,6 +1800,47 @@ function scg_dummynet_names($pipes) {
 	return array($names, $nums);
 }
 
+/*
+ * Nummern, die pfSense den Queues gibt (Issue #54): fortlaufend ueber alle
+ * Limiter in der Reihenfolge der Konfiguration, ohne Ruecksicht auf das Feld
+ * "number". Neue oder entfernte Queues verschieben also alle folgenden.
+ */
+function scg_dn_seq_numbers($pipes) {
+	$out = array();
+	$n = 1;
+	foreach ((array)$pipes as $p) {
+		if (!is_array($p) || empty($p['name'])) {
+			continue;
+		}
+		foreach ((array)($p['queue'] ?? array()) as $q) {
+			if (is_array($q) && !empty($q['name'])) {
+				$out[$q['name']] = $n++;
+			}
+		}
+	}
+	return $out;
+}
+
+/* Queues, die es vorher und nachher gibt, deren Nummer sich aber aendert */
+function scg_dn_renumbered($before, $after) {
+	$out = array();
+	foreach ($after as $name => $num) {
+		if (isset($before[$name]) && $before[$name] !== $num) {
+			$out[$name] = array($before[$name], $num);
+		}
+	}
+	return $out;
+}
+
+/* Alle Firewall-States zuruecksetzen (wie Diagnostics > States > Reset States) */
+function scg_reset_all_states() {
+	if (function_exists('filter_flush_state_table')) {
+		filter_flush_state_table();
+	} else {
+		mwexec(SCG_PFCTL . ' -F states', true);
+	}
+}
+
 function scg_dnctl_delete($numbers) {
 	foreach ($numbers as $n) {
 		$n = intval($n);
@@ -1937,6 +1978,7 @@ function scg_apply($s, &$errors, &$msgs) {
 	}
 	$oldoff = scg_current_sep_offset($rules);
 	$oldtrackers = scg_generated_rule_trackers($rules);
+	$seqbefore = scg_dn_seq_numbers($pipes);
 	$oldnums = array();
 	scg_strip($pipes, $rules, $oldnums);
 
@@ -2012,6 +2054,8 @@ function scg_apply($s, &$errors, &$msgs) {
 		}
 		$pipes[$pi]['queue'][] = $entry;
 	}
+
+	$renumbered = scg_dn_renumbered($seqbefore, scg_dn_seq_numbers($pipes));
 
 	$new = scg_assign_trackers($plan['rules'], $rules, $oldtrackers);
 	/*
@@ -2120,9 +2164,10 @@ function scg_apply($s, &$errors, &$msgs) {
 			? scg_t('CoDel re-activated on %d queues (limiters re-created).', $rc[0])
 			: scg_t('CoDel is still not active on %d queues. See Status > Limiter Live.', $rc[1]);
 	}
-	if ($removed) {
-		/* Bestehende Verbindungen behalten ihre alte Queue-Nummer */
-		$msgs[] = scg_t('%d queues were renamed or removed. Reset the firewall states (Diagnostics > States > Reset States) so that existing connections use the new queues.', count($removed));
+	if ($removed || $renumbered) {
+		/* Bestehende Verbindungen behalten ihre alte Queue-Nummer (Issue #54) */
+		$msgs[] = scg_t('%d queues were removed and %d queues got a new number. Existing connections keep their old queue number and may now run through the wrong queue until the firewall states are reset.', count($removed), count($renumbered));
+		$GLOBALS['scg_state_reset_hint'] = true;
 	}
 	return true;
 }

@@ -75,7 +75,11 @@ History of changes: `CHANGELOG.md`.
   in pipe = upload queue, out pipe = download queue. The last matching match
   rule wins; later pass rules without pipes keep the assignment.
 - **Structural changes need a state reset** (pfSense renumbers dummynet
-  queues; states store numbers). Bandwidth changes apply live.
+  queues; states store numbers). Bandwidth changes apply live. pfSense numbers
+  queues sequentially in config order, ignoring `number` (issue #54):
+  `scg_apply()` compares `scg_dn_seq_numbers()` before/after and, for removed
+  or renumbered queues, sets `$GLOBALS['scg_state_reset_hint']`; the Class
+  Generator then shows a *Reset states* button (`scg_reset_all_states()`).
 - **Class schemes:** `simple` (qRealtime 100, qInteractive 50, qDefault 20,
   qBulk 2; default for new installs) and `classic` (7 wizard classes,
   qACK renamed qControl). Settings without `scheme` are classic. Roles

@@ -141,7 +141,7 @@ check(quiet(function() use ($single, &$e, &$m) { return scg_apply($single, $e, $
 $e = array(); $m = array();
 $ok = quiet(function() use ($s, &$e, &$m) { return scg_apply($s, $e, $m); });
 check($ok, 'apply gateway mode: ' . implode(' | ', $e));
-check((bool)preg_grep('/queues were renamed or removed/', $m), 'switch single -> gateway asks for a state reset');
+check((bool)preg_grep('/queues were removed and/', $m), 'switch single -> gateway asks for a state reset');
 $cq = array();
 foreach (scg_cfg_get('dnshaper/queue') as $pp) {
 	foreach ((array)($pp['queue'] ?? array()) as $x) {
@@ -199,7 +199,7 @@ foreach (scg_cfg_get('dnshaper/queue') as $pp) {
 	}
 }
 check(!gw_rules($cr) && !preg_grep('/^[DU]\d/', $names) && in_array('D_LAN_qDefault', $names) && !file_exists(SCG_GW_FOLLOW) &&
-	(bool)preg_grep('/queues were renamed or removed/', $m), 'gateway -> single: pair queues and gateway rules removed, state reset message');
+	(bool)preg_grep('/queues were removed and/', $m), 'gateway -> single: pair queues and gateway rules removed, state reset message');
 check(quiet(function() { return scg_gw_follow_refresh(); }) === array(), 'refresh in single mode: nothing');
 
 /* remove all in gateway mode */

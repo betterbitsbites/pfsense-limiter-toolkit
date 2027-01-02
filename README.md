@@ -4,7 +4,7 @@ English · [Deutsch](README.de.md)
 
 ![pfSense Limiter Toolkit: 12.8 ms average ping at 803 Mbit/s download](docs/images/hero.png)
 
-A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.28) for traffic
+A pfSense package (`pfSense-pkg-ShaperClassGen`, version 0.7.29) for traffic
 shaping with **limiters** (dummynet, WF2Q+):
 
 - **Class Generator**: traffic classes as limiter child queues plus floating
@@ -47,7 +47,10 @@ objects* in the Class Generator first if the queues and rules should go too.
    enable the interfaces, give each a short tag and a priority.
 3. Pick a class scheme and what to match, then **Preview** and
    **Generate / Update**.
-4. Reset the states once (Diagnostics > States > Reset States).
+4. Reset the states once (Diagnostics > States > Reset States). Later
+   changes that remove queues or give queues new numbers (pfSense numbers them
+   in config order, so a new interface shifts the ones behind it) show a
+   **Reset states** button: existing connections keep their old queue number.
 
 Only the package's own objects are ever replaced or removed (marked `[SCG]` or
 `SCG Pipe` in the description).

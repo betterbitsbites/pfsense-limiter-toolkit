@@ -79,6 +79,13 @@ if (isset($_GET['tplexport'])) {
 	$input_errors[] = scg_t('Template not found.');
 }
 
+if ($_POST && ($_POST['act'] ?? '') === 'resetstates') {
+	/* Issue #54: nach neuen Queue-Nummern alle States zuruecksetzen */
+	scg_reset_all_states();
+	$msgs[] = scg_t('Firewall states reset. Connections are opened again and use the current queues.');
+	$_POST = array();
+}
+
 if ($_POST && ($_POST['act'] ?? '') === 'orphans') {
 	/* Verwaiste Objekte geloeschter Interfaces/Gateways entfernen (issue #35) */
 	scg_remove_orphans($s, $input_errors, $msgs);
@@ -275,6 +282,17 @@ if ($input_errors) {
 foreach ($msgs as $m) {
 	print_info_box(h($m), 'info');
 }
+if (!empty($GLOBALS['scg_state_reset_hint'])):
+?>
+<div class="alert alert-warning">
+	<form method="post" action="firewall_shaper_classgen.php" style="margin:0">
+		<input type="hidden" name="act" value="resetstates">
+		<?=h(scg_t('Reset all firewall states now? All connections break for a moment (including VPN tunnels) and are opened again through the current queues.'))?>
+		<button type="submit" class="btn btn-sm btn-warning" onclick="return confirm(<?=h(json_encode(scg_t('Reset all firewall states?')))?>)"><i class="fa-solid fa-rotate"></i> <?=scg_t('Reset states')?></button>
+	</form>
+</div>
+<?php
+endif;
 /* Issue #50: pf hat den letzten Regelsatz abgelehnt (nur, wenn nicht schon oben gemeldet) */
 $ferr = scg_filter_load_error();
 if ($ferr !== null && !array_filter((array)$input_errors, function ($e) use ($ferr) { return strpos($e, $ferr['text']) !== false; })) {

@@ -4,7 +4,7 @@
 
 ![pfSense Limiter Toolkit: 12,8 ms Ping im Mittel bei 803 Mbit/s Download](docs/images/hero.png)
 
-Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.28) für Traffic
+Ein pfSense-Paket (`pfSense-pkg-ShaperClassGen`, Version 0.7.29) für Traffic
 Shaping mit **Limitern** (dummynet, WF2Q+):
 
 - **Klassen-Generator**: Verkehrsklassen als Child-Queues der Limiter plus
@@ -47,7 +47,11 @@ Regeln mit weg, vorher im Klassen-Generator *Remove generated objects* klicken.
    Interfaces aktivieren, je Interface ein kurzes Tag und eine Priorität setzen.
 3. Klassenschema und Erkennung wählen, dann **Preview** und
    **Generate / Update**.
-4. Einmal die States zurücksetzen (Diagnostics > States > Reset States).
+4. Einmal die States zurücksetzen (Diagnostics > States > Reset States). Spätere
+   Änderungen, die Queues entfernen oder ihnen neue Nummern geben (pfSense nummeriert
+   in der Reihenfolge der Konfiguration, ein neues Interface verschiebt also die
+   folgenden), zeigen einen Knopf **Reset states**: bestehende Verbindungen behalten
+   ihre alte Queue-Nummer.
 
 Ersetzt oder entfernt werden nur eigene Objekte des Pakets (Beschreibung mit
 `[SCG]` oder `SCG Pipe`).
